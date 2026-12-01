@@ -243,9 +243,11 @@ each step on the member's own Pi, with its own key and cap:
      `--simulate`/`--execute` mode against `deploy/v8` (plan mode still works).
      `scripts/v8/01_publish.sh --execute` refuses while `deploy/v8/deployment.env`
      exists; `--execute --fresh-publish` makes a separate deployment under
-     `deploy/fresh-<UTC>/` and never touches `deploy/v8`. `scripts/env.sh` signs
-     nothing (old ids only) and now warns when sourced. Override for a deliberate
-     run against an old deployment: `SUI_OM2M_ALLOW_LEGACY=1`.
+     `deploy/fresh-<UTC>/` and never touches `deploy/v8`. The pre-v8 ids are in
+     `scripts/env.legacy.sh` (history only; it warns when sourced), and
+     `scripts/env.sh` loads the live v10 ids from `deploy/v8` and `deploy/v9`.
+     Override for a deliberate run against an old deployment:
+     `SUI_OM2M_ALLOW_LEGACY=1`.
      `esp32/das/protect_sensor.sh` goes through the council (ESP section below).
 4. **The UpgradeCap multisig**: DONE 2026-11-11. The real v9 UpgradeCap was transferred to `0x05550e81…5e27`, tx `AA88mpRyb2obsERSapysUV9DBuS2AzJT5ukJyePydChW`; verified owner `AddressOwner(0x05550e81…5e27)`. No single key can upgrade the package any more.
 

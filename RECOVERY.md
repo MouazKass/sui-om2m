@@ -367,8 +367,9 @@ forbids). A fresh publish creates a **new type root**, so nothing from the v6 or
 v7 deployments carries over. After `sui client publish` you must re-provision,
 in this order:
 
-1. New package id -> `scripts/env.sh` and every Pi's
-   `configuration/sui.properties` (`sui.package.id`).
+1. New package id -> the deployment's `deploy/<version>/deployment.env` (which
+   `scripts/env.sh` reads) and every Pi's `configuration/sui.properties`
+   (`sui.package.id`).
 2. New shared registries: IDENTITY_REG, TRUST_REG, POLICY_REG, AUDIT_TRAIL.
    The old object ids still exist on chain but hold v7 types, which v8 functions
    reject. Re-register every node in the new `identity::Registry`.

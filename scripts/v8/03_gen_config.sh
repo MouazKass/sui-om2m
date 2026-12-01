@@ -18,7 +18,7 @@
 #                 and $OUT_DIR/env.v8.sh
 #   INVENTORY     node list (default: <repo>/deploy/inventory.tsv). Each active node's own
 #                 trust AdminCap is TRUST_ADMIN_CAP_<NAME> in deployment.env.
-#   ENV_SH        existing env.sh to diff the fragment against (default: <repo>/scripts/env.sh; never written)
+#   ENV_SH        existing env.sh to diff the fragment against (default: <repo>/scripts/env.legacy.sh, the pre-v8 ids; never written)
 #   V7_DIR        optional dir holding the LIVE v7 files as $V7_DIR/rpiN/sui.properties.
 #                 If present: sui.cli.path is carried over from it, and a key-level
 #                 v7 -> v8 diff is printed per node.
@@ -37,7 +37,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 DEPLOY_ENV="${DEPLOY_ENV:-$REPO/deploy/v8/deployment.env}"
 OUT_DIR="${OUT_DIR:-$REPO/deploy/v8}"
-ENV_SH="${ENV_SH:-$REPO/scripts/env.sh}"
+ENV_SH="${ENV_SH:-$REPO/scripts/env.legacy.sh}"
 V7_DIR="${V7_DIR:-}"
 EXTRA_MAPPINGS_DIR="${EXTRA_MAPPINGS_DIR:-$REPO/deploy/v9/mappings}"
 PUBLISHER="0xb87fb2af21e29dd292d5b557b92d95a544794a589620f4b437f2247f075d6a1e"
@@ -297,7 +297,7 @@ gen_env_fragment() {
   cat <<EOF
 # env.v8.sh - scripts/env.sh-compatible fragment for the v8 deployment.
 # $STAMP
-# Source it AFTER scripts/env.sh (or merge it in by hand-review); scripts/env.sh itself is not touched.
+# For the live deployment use scripts/env.sh, which reads deploy/v8 and deploy/v9 itself.
 export PKG_V8=$PKG_V8
 
 # Shared registries (+ initial shared versions)
