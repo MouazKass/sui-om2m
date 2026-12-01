@@ -170,10 +170,10 @@ Deployed with `prepare` → `redeploy` (twice, `set -o pipefail`, exit 0); the r
 - **Gas** (net, from the effects of 256 real transactions). GRANT **1.60 mSUI**; DENY 1.00 mSUI (paid); trust write 1.00; claim 1.00; lease renew 1.00; PoA 1.00. Every abort costs as much as a success.
 - **Failover** (parent CSE stopped; no human action). Takeover **5.0 s after the lease expired**; total time = remaining lease (642 s in this run) + 5 s. 2 claims (1 winner, 1 abort 3) and ~4 mSUI for the whole failover. The new parent anchored and published its PoA within 5.3 s of winning; followers corrected their PoA; the old parent rejoined as a follower 34 s after restart. `04_cutover.sh verify` was clean afterwards.
 
-### Open items from this run
-- **F3: fixed, see the F3 section below.** (Was: DENYs are paid aborted transactions (~1 mSUI each, so a mapped originator can drain rpi3's gas), and they never reach the AuditTrail (`log_denied_authorized` needs the `AuditAdminCap`, which the publisher holds). Options are in `V8_MEASUREMENTS.md` §5.)
-- **F4, for the paper.** "Every decision is audited" holds only for GRANTs. Every GRANT rewrites one shared ~9.7 KB trail object.
-- **F7.** The image-based rollback after `cleanup` is written but not exercised.
+### Findings from this run
+- **F3 (fixed, see the F3 section below).** DENYs were paid aborted transactions (~1 mSUI each, so a mapped originator could drain rpi3's gas), and they never reached the AuditTrail (`log_denied_authorized` needs the `AuditAdminCap`, which the publisher held). Options are in `V8_MEASUREMENTS.md` §5.
+- **F4 (design property).** "Every decision is audited" holds only for GRANTs. Every GRANT rewrites one shared ~9.7 KB trail object.
+- **F7.** The image-based rollback after `cleanup` is implemented; it has not been exercised.
 
 ### v9 prerequisite: type-origin package id for PoA reads (2026-11-10, deployed)
 After a compatible upgrade, call targets move to the new package id but Move types keep the **original** (v8) id. `fetchParentPoa` spelled the dynamic-field key as `<sui.package.id>::failover::ParentPoaKey`, so pointing the plugin at v9 would have made every PoA read come back empty.

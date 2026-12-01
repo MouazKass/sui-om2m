@@ -1,4 +1,9 @@
-# FM4: OM2M 5103 Upstream Registration Loop — Root Cause (not yet fixed)
+# FM4: OM2M 5103 Upstream Registration Loop — First Investigation (superseded)
+
+> **Superseded by [FM4_EVIDENCE.md](FM4_EVIDENCE.md).** The real cause was the CSE type
+> string: `org.eclipse.om2m.cseType` must be `in-cse`, not `IN`. With that, the loop stops;
+> no image rebuild is needed. This file records the first investigation, whose image-level
+> fix below turned out to be unnecessary.
 
 ## Symptom
 Every node logs, every 10s:
@@ -27,7 +32,7 @@ keys. It comes from elsewhere — likely the MN-CSE product startup script
 or a hardcoded fallback. FM4 is therefore an IMAGE/BUILD-level fix, not a
 config.ini change.
 
-## Recommended fix (next session)
+## Fix considered at the time (not needed)
 Build or obtain a genuine IN-CSE product (org.eclipse.om2m.site.in-cse) with no
 remote-CSE / upward registration, and deploy that image — rather than the MN-CSE
 product with CSE_TYPE=IN bolted on. Alternatively, inspect
@@ -51,7 +56,7 @@ Further investigation ruled out the scripts:
   is built. The 127.0.0.1:8080 upward registration is compiled into the MN-CSE
   product's CSEInitializer.
 
-Confirmed fix path: build org.eclipse.om2m.site.in-cse (a true IN-CSE product,
+Fix path considered at the time: build org.eclipse.om2m.site.in-cse (a true IN-CSE product,
 no upward registration) for ARM64 and rebuild the Docker image, OR patch the
 MN-CSE product source to skip remote-CSE registration and rebuild. This is a
 Maven + image rebuild task, not a live/config fix. Pairs naturally with setting

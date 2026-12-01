@@ -1,9 +1,10 @@
 # ESP32 sensing layer: a sensor belongs to the cluster, not to one Pi
 
-Status, 2026-11-10: implemented and passing every offline test (see "Verification").
-It is **not yet deployed to the Pis**. Live deployment waits for the 5-node
-onboarding (rpi4, rpi5) to finish. The items marked **[live]** below can only be
-confirmed on real OM2M.
+Status: deployed on the five Pis (bridges, brokers, the sensor VIP and the OTA
+servers; live results in [ROLLOUT_V9.md](../ROLLOUT_V9.md)) and passing every offline
+test (see "Verification"). Two physical boards, `esp32-hw-01` and `esp32-hw-02`, run
+firmware 2.4.1 and are registered on chain. The items marked **[live]** below depend
+on real OM2M; their live results are in ROLLOUT_V9.md.
 
 ## 1. The problem
 

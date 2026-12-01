@@ -76,29 +76,19 @@ package). To recover a node from the image alone:
     docker cp <container>:/root/baked-sui.mappings.properties /tmp/sui.mappings.properties
     # then (re)start the container so the mount picks them up
 
-## TODO (durability hardening — not yet done)
-  - [DONE 2026-06-27] Startup script falls back to /root/baked-* when no valid
-    mount is present (detects missing/stale-v1 config). Images :rpiN-v6 are now self-sufficient. Script saved in docker/start_scripts/start_arm64.sh.
-  - Add a @reboot mechanism (cron or systemd) that restores /tmp/sui.properties
-    from a durable location and starts the container with --restart=unless-stopped.
-    Currently restart policy = "no" and /tmp config is volatile across reboots.
+## Reboot durability
+Three layers keep a node working across a reboot:
+  - **Self-sufficient image.** The startup script
+    (`docker/start_scripts/start_arm64.sh`) falls back to `/root/baked-*` when no
+    valid mount is present (it detects a missing or stale-v1 config).
+  - **Durable config.** `~/sui-runtime-config/{sui.properties,sui.mappings.properties}`
+    is the source of truth on each node; an `@reboot` cron job restores
+    `/tmp/sui.properties` from it and starts the container.
+  - **Auto-restart.** `docker update --restart=unless-stopped om2m-active`.
+
+Verified 2026-06-27 by power-cycling rpi2: the container was up 21 s after boot,
+`/tmp/sui.properties` was restored, and the CSE answered (`in-cse` 200).
 
 ## The old :rpi1 tag is STALE — do not use
 mouazkass/om2m-sui-in:rpi1 has cseType=IN (FM4 bug, 5103 loop), an old plugin
 JAR (63690955...), and v1 package config. Superseded by the :rpiN-v6 tags above.
-
-## UPDATE 2026-06-27 — reboot durability (set up, pending reboot test)
-Applied to all 3 nodes:
-  - ~/sui-runtime-config/{sui.properties,sui.mappings.properties} synced to the
-    live v6 config (durable source of truth)
-  - docker update --restart=unless-stopped om2m-active (auto-recover)
-  - @reboot cron: restores /tmp config from ~/sui-runtime-config, starts the
-    container (so volatile /tmp survives a reboot)
-NOT YET reboot-tested. The startup-script fallback to /root/baked-* (full image
-self-sufficiency) is still TODO.
-
-## REBOOT TEST PASSED 2026-06-27 (rpi2)
-Power-cycled rpi2. Recovery confirmed: container auto-started (Up 21s after
-boot), /tmp/sui.properties restored to v6 + native, CSE responding (in-cse 200)
-on the v6 package. Durability stack (restart=unless-stopped + @reboot cron +
-self-sufficient image) verified working end-to-end.

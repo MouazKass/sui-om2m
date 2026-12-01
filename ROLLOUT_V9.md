@@ -159,7 +159,7 @@ each step on the member's own Pi, with its own key and cap:
   active, rpi4's heartbeats and gossip were arriving on rpi2's broker, and it followed
   the parent rpi2. About 1 min 45 s from boot to a fully provisioned node.
 
-## 6. Open items
+## 6. Issues found during the rollout and their fixes
 
 1. **Faucet address balance is not spendable by the nodes. FIXED and deployed
    (2026-11-10, commit 76fca99, bundle `22c4e102…`).** Faucet v3 pays into the recipient's address balance; the plugin
@@ -531,18 +531,17 @@ each Pi): rpi1 `.120`, rpi2 `.127`, rpi3 `.107`, rpi4 `.133`, rpi5 `.100`
 (router DHCP). rpi1/rpi2 had the Wi-Fi radio off (country set to AE, radio on).
 `192.168.1.250` answered no ARP before it was claimed; no Wi-Fi client
 isolation; every broker answered on its Wi-Fi address. The boards use
-`ESB1032-2.4` (same router, BSSIDs `…:54`/`…:55`).
-**Open:** rpi5 could not associate to `ESB1032-2.4` (AP rejected association,
-status 16, before the password was tried), so the 2.4 GHz password in the
-boards' `config_local.h` is unverified until a board joins. **Router:** exclude
+`ESB1032-2.4` (same router, BSSIDs `…:54`/`…:55`). **Router requirement:** exclude
 `192.168.1.250` from the DHCP pool.
+
 *Network configuration since 2026-11-17:* rpi1, rpi2, rpi3 and rpi5 have an
 `ESB1032-2.4` profile at autoconnect priority 10 and keep `ESB1032-5` at priority 0
-as fallback (both `never-default`, `ignore-auto-dns`); rpi4 stays on `ESB1032-5`.
-The 2.4 GHz password is verified (rpi2 and rpi3 joined with it). The two bands reach
-each other on the router, so a sensor reaches the VIP whichever band its holder uses.
-On the bookworm Pis (rpi4, rpi5) the Broadcom Wi-Fi is rejected by the access point on
-2.4 GHz (`ASSOC-REJECT status_code=16`); rpi5 joins after retries.
+as fallback (both `never-default`, `ignore-auto-dns`); rpi4 stays on `ESB1032-5`,
+because on the bookworm Pis the Broadcom Wi-Fi is rejected by this access point on
+2.4 GHz (`ASSOC-REJECT status_code=16`; rpi5 joins after retries). The 2.4 GHz
+password the boards use is verified (rpi2 and rpi3 joined with it). The two bands
+reach each other on the router, so a sensor reaches the VIP whichever band its holder
+uses.
 
 **Changes.**
 - `deploy/vip/`: `keepalived.conf.tmpl`, `esp_ready.sh` (hard check),
@@ -648,8 +647,7 @@ guide: `esp32/README.md` §9).
 | Withdraw | announce cleared, images deleted on all five Pis |
 
 Evidence: `esp32/evidence/ota_live_2026-11-16.txt`. Offline: suite group 3c (40 + 27
-checks). Pending: USB-flash a real board (needs a data cable), then a real OTA round trip
-and a forced rollback on it.
+checks).
 
 ## First real ESP32 board: flash buffer on raw flash, simulated sensor, registration (fw 2.4.1, 2026-11-24)
 
@@ -696,7 +694,7 @@ keeps the key.
 
 | Step | Proposal | Execute tx | Result |
 |---|---|---|---|
-| `id-register` `0xcc7cee03…d4d0` as `esp32-hw-01`, role 3 (rpi1 proposed and executed, rpi3 and rpi5 approved; rpi4 is down) | 17 | `9qzzVBPHy6KjrbgypeEFt3DF8XDiDq2xzRfAnCuFjKAc` | registry entry `{cse_id: esp32-hw-01, role: 3}`; the bridge's own `DeviceRegistry.check()` run on rpi2 accepts the board's public key |
+| `id-register` `0xcc7cee03…d4d0` as `esp32-hw-01`, role 3 (rpi1 proposed and executed, rpi3 and rpi5 approved) | 17 | `9qzzVBPHy6KjrbgypeEFt3DF8XDiDq2xzRfAnCuFjKAc` | registry entry `{cse_id: esp32-hw-01, role: 3}`; the bridge's own `DeviceRegistry.check()` run on rpi2 accepts the board's public key |
 
 ## Second real ESP32 board, esp32-hw-02 (fw 2.4.1, 2026-11-25)
 

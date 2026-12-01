@@ -405,5 +405,6 @@ version. Progress: serial log, and signed messages on `sensors/<DEVICE_ID>/ota`.
 27/27 Python (`tests/test_ota.py`), suite group 3c. Live on the five Pis via 192.168.1.250
 (`evidence/ota_live_2026-11-16.txt`): the genuine release was accepted; forged,
 claimed-key, edited, bit-flipped-image, wrong-device and replayed releases were all
-refused. **Not yet done on real hardware**: a board has to be USB-flashed first (needs a
-data cable), then a real OTA round trip and a forced rollback should be run on it.
+refused. The first flash of a physical board is over USB (`esptool`, or
+`firmware/flash_chunked.py` for a board whose link drops); every later update can come
+over the air.

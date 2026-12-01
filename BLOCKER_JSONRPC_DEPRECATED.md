@@ -1,8 +1,11 @@
-# BLOCKER: Sui JSON-RPC on public fullnodes is deprecated — the on-chain path is dead
+# Sui JSON-RPC on public fullnodes is deprecated (resolved: GraphQL transport)
 
-Discovered 2026-11-09 on the live testbed (rpi3-iot). This supersedes every
-"re-run the benchmarks" and "publish v8" task: none of them can succeed until
-this is resolved.
+> **Resolved.** The plugin was migrated to the GraphQL transport, every read path was
+> verified live, and the v8 fresh publish succeeded ([ROLLOUT_V8.md](ROLLOUT_V8.md)).
+> This document records the problem and the options that were considered.
+
+Discovered 2026-11-09 on the live testbed (rpi3-iot). Until it was resolved, no
+benchmark could be re-run and the v8 publish could not go ahead.
 
 ## Symptom, observed live
 
@@ -59,7 +62,7 @@ hand-rolled JSON-RPC path. Everything below it is therefore non-functional:
 3. The v8 fresh publish cannot be assumed to work until the transport question
    is settled for the CLI as well as the plugin (see below).
 
-## Open question I could not test
+## The CLI path (considered at the time)
 
 Whether the `sui` CLI on the Pi (`/usr/local/bin/sui`, reported elsewhere in the
 repo as `testnet-v1.73.0`) still works. The CLI is a separate code path from the

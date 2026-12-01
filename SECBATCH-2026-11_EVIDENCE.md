@@ -1,10 +1,12 @@
-# Security Batch A1-A12 / B1-B12 / C1-C6 — Code Verified, Deployment Pending
+# Security Batch A1-A12 / B1-B12 / C1-C6 — Code Verified; Deployed in v8
 
 Status: SOURCE-VERIFIED on branch `security-fixes-v8`, 2026-11-09.
 Scope: 8 Move modules (fresh v8 publish, `Move.toml` version 0.8.0), the
 Java DAS/trust plugin, and the proof/bench/config scripts.
-NOT deployed: no `sui client publish` and no wallet transaction was performed
-by this batch, so nothing here carries a testnet digest. Every claim below is
+Deployment: this batch itself performed no `sui client publish` and no wallet transaction;
+it was deployed afterwards as the v8 fresh publish ([ROLLOUT_V8.md](ROLLOUT_V8.md)), then
+upgraded to v9 and v10 ([ROLLOUT_V9.md](ROLLOUT_V9.md)). Within this document,
+nothing carries a testnet digest. Every claim below is
 either a compiler/unit-test result reproduced in this environment or a
 source-level reading, and is labelled as such.
 
@@ -535,7 +537,7 @@ messages are rejected rather than reinterpreted.
 `v1WireFormatIsRejected`.
 
 The middle three are the ones that matter: a newer epoch is admitted with a
-lower, equal or higher timestamp alike. See the SY5 note under "Open items".
+lower, equal or higher timestamp alike. See also [SY5_EVIDENCE.md](SY5_EVIDENCE.md) (replay of a signed observation).
 
 ## B9 — heartbeat health was pinned at 0 for every non-parent node
 
@@ -761,9 +763,9 @@ Reproduction commands are in `TESTING.md`.
 
 ---
 
-# Source-level findings still open
+# Known limitations in the code (found 2026-11-09)
 
-These were found while making the changes above and are **not fixed**. They are
+These were found while making the changes above and were **not fixed** in this batch. They are
 recorded so they are not mistaken for verified-clean code.
 
 1. **`audit::resize` shrink path is unimplemented.** The comment at

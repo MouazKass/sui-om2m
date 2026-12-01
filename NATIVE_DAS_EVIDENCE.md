@@ -43,7 +43,7 @@ Evaluation: native BCS+JSON-RPC vs CLI latency (~2.5x), CLI-free runtime.
 Observability: denials now carry the exact on-chain abort code / RPC error,
 making the live DAS self-explaining instead of opaque.
 
-## Optional follow-up (batched with next plugin rebuild)
-Add an abort-code decoder in SuiDasService mapping the raw
-MoveAbort(.. policy .., 1) to the symbolic E_POLICY_MISSING for readable logs.
-Source change -> batch with the v6 upgrade / next plugin redeploy.
+## Abort-code decoding
+`das/AbortDecoder.java` maps a raw abort such as `MoveAbort(.. policy .., 1)` to its
+symbolic name (`E_POLICY_MISSING`); `SuiDasService` logs the decoded name next to the
+raw error.
