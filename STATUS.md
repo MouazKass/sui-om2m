@@ -1,5 +1,12 @@
 # Project Status — Blockchain-Enhanced oneM2M IoT Architecture
 
+> **Superseded.** This file records the state up to 2026-11-09 (the security batch it
+> calls "not deployed" shipped as v8 and v9). The deployed system is described in
+> [ROLLOUT_V9.md](ROLLOUT_V9.md): package v10 (version 3) `0xd3bd5f62…5e21`, upgraded
+> through the 3-of-5 UpgradeCap multisig `0x05550e81…5e27`, governed by the 3-of-5
+> council `0xd98ce113…24e0`, five nodes, and the ESP32 sensor layer
+> ([esp32/DESIGN.md](esp32/DESIGN.md)).
+
 ## On-chain (Sui testnet)
 **Package:** `0xcba39e8bc98f6a7a40dc67aef7f150294b8a88fc5c72026fd8ed421b94419360`
 Eight Move modules deployed: cap_token, identity, trust, policy, audit, evaluator, evolution, failover.

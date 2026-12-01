@@ -82,8 +82,18 @@ v1 also rested on three v7 assumptions that v8 made wrong:
   - `epoch` is +1 on every power-up and stored in NVS (`Preferences`);
   - `seq` is +1 for every reading and is never reset by a reconnect.
 
-  Readings are taken whatever the connection state. Unacknowledged ones (64 slots,
-  about 5 min at a 5 s interval) are re-sent after every (re)connect.
+  Readings are taken whatever the connection state. Unacknowledged ones are kept in
+  the flash buffer (`flash_buffer.h`; since 2.4.1 raw slots on the data partition,
+  at least 1,440 readings, about 2 h at a 5 s interval, survive power loss) and are
+  re-sent after every (re)connect, oldest first. (Before 2.3 this was 64 slots in RAM,
+  about 5 min.)
+- **Wi-Fi watchdog.** If Wi-Fi stays down for `WIFI_RESTART_AFTER_MS` (60 s,
+  `config.h`) the board restarts (`ESP.restart()`), since a full restart is the most
+  reliable way out of a stuck Wi-Fi stack. A restart is a power-up for the numbering,
+  so a board kept out of range counts its epoch up about once a minute; nothing is
+  lost, because the readings are in the flash buffer and old epochs are sent first.
+  The NVS write per restart (about 1,400 a day out of range) is spread by NVS wear
+  levelling and is not a lifetime concern.
 - **Sessions.** A session is `"<epoch>.<n>"`, with n incrementing on every connection.
   The `online` presence is retained and carries the session. The Last Will carries the
   same session.

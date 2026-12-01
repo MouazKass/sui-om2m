@@ -1,8 +1,10 @@
 # ESP cluster VIP: one address for every sensor
 
 The ESP32 sensors connect to **one** address, `192.168.1.250:1883`, on the
-router's Wi-Fi (sensors on `ESB1032-2.4`; the Pis on `ESB1032-5`, the same
-router and LAN, `192.168.1.0/24`). keepalived (VRRP) keeps that address on
+router's Wi-Fi (sensors on `ESB1032-2.4`; the Pis on the same router and LAN,
+`192.168.1.0/24`: since 2026-11-17 rpi1/2/3/5 prefer `ESB1032-2.4` with
+`ESB1032-5` as fallback, rpi4 is on `ESB1032-5`; the two bands reach each other).
+keepalived (VRRP) keeps that address on
 exactly one Pi:
 
 * **on the current on-chain parent** (the most trusted node, which stores the
