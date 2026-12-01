@@ -698,17 +698,6 @@ keeps the key.
 |---|---|---|---|
 | `id-register` `0xcc7cee03…d4d0` as `esp32-hw-01`, role 3 (rpi1 proposed and executed, rpi3 and rpi5 approved; rpi4 is down) | 17 | `9qzzVBPHy6KjrbgypeEFt3DF8XDiDq2xzRfAnCuFjKAc` | registry entry `{cse_id: esp32-hw-01, role: 3}`; the bridge's own `DeviceRegistry.check()` run on rpi2 accepts the board's public key |
 
-Pending:
-- **On site:** the board only knows ESB1032-2.4, so its readings wait in flash until it
-  is in range.
-- **Firmware version:** the board still reports `2.3.1`, the string before renumbering;
-  the next release (2.4.1) is meant to go to it over the air, as the pending real-board
-  OTA round trip.
-- **Read protection** (policy, device binding, per-node read tokens) needs every node's
-  plugin redeployed for the new mappings.
-- **Bridge deploy:** the bridge change (`sim` in the "latest" view) still has to be
-  deployed to the Pis.
-
 ## Second real ESP32 board, esp32-hw-02 (fw 2.4.1, 2026-11-25)
 
 Board: ESP32-D0WD-V3 rev 3.1, MAC `30:76:f5:30:1b:04`, the same firmware build as
