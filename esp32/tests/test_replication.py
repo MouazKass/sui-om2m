@@ -215,6 +215,48 @@ class Quorum(Base):
         self.assertEqual(len(self.acks), 2)
 
 
+class WarmStandby(Base):
+    """v11: every node's standby /in-cse (members.conf column 8) gets every
+    reading too, but never counts toward the ack quorum."""
+
+    def setUp(self):
+        super().setUp()
+        with open(self.mf, "w") as f:
+            for i, lbl in enumerate(LABELS):
+                f.write(f"{lbl} 10.0.0.{i + 1} 1883 http://10.0.0.{i + 1}:8282 - mn-cse-{i} mn-name-{i} "
+                        f"http://10.0.0.{i + 1}:8283\n")
+        for i in range(5):
+            u = f"http://10.0.0.{i + 1}:8283"
+            self.cses[u] = FakeCse(u)
+
+    def standby_held(self, rn):
+        return sum(1 for u, c in self.cses.items() if u.endswith(":8283") and rn in c.data.get(DEV, {}))
+
+    def test_readings_reach_every_standby(self):
+        br = self.bridge()
+        self.send(br, epoch=3, seq=1)
+        self.assertEqual(self.held("e3-s1"), 10)
+        self.assertEqual(self.standby_held("e3-s1"), 5)
+        self.assertEqual(len(self.acks), 1)
+
+    def test_standbys_never_make_a_quorum(self):
+        br = self.bridge()
+        self.down(2, 3, 4)                    # only two MN-CSEs left (+ all standbys up)
+        self.send(br, epoch=3, seq=1)
+        self.assertEqual(self.acks, [])
+
+    def test_a_down_standby_does_not_block_the_ack_and_is_backfilled(self):
+        br = self.bridge()
+        self.cses["http://10.0.0.2:8283"].down = True
+        self.send(br, epoch=3, seq=1)
+        self.assertEqual(len(self.acks), 1)
+        self.assertIn("rpi2/in", br.replicator.backlog_sizes())
+        self.cses["http://10.0.0.2:8283"].down = False
+        br.replicator.down_until.clear()
+        br.replicator.backfill_once()
+        self.assertEqual(self.standby_held("e3-s1"), 5)
+
+
 class StatusNeverBlocks(Base):
     def test_status_with_the_parent_cse_down_does_not_hold_up_readings(self):
         br = self.bridge()

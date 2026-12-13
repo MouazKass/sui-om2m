@@ -118,6 +118,34 @@ v7_value() {  # node key -> value from the live v7 file, if supplied
   sed -n "s/^[[:space:]]*$2[[:space:]]*[=:][[:space:]]*//p" "$f" | tail -1 | tr -d '\r'
 }
 
+# ---------------------------------------------------------------- v11 failover settings
+# deploy/v9/plugin-target.env may set: STANDBY_IN=true (warm-standby /in-cse on
+# every node, port 8283), EARLY_CLAIM=true (after the council enabled it on
+# chain), NO_CLAIM="rpi4" (nodes that may attest but never become parent).
+STANDBY_IN=${STANDBY_IN:-false}
+EARLY_CLAIM=${EARLY_CLAIM:-false}
+EARLY_QUORUM=${EARLY_QUORUM:-3}
+EARLY_MAX_AGE_MS=${EARLY_MAX_AGE_MS:-30000}
+NO_CLAIM=${NO_CLAIM:-}
+case "$STANDBY_IN" in true|false) ;; *) die "STANDBY_IN must be true or false";; esac
+case "$EARLY_CLAIM" in true|false) ;; *) die "EARLY_CLAIM must be true or false";; esac
+if [ "$STANDBY_IN" = true ]; then HB_PERIOD_MS=1000; SUSPECT_MS=3000; PARENT_PORT=8283
+else HB_PERIOD_MS=5000; SUSPECT_MS=15000; PARENT_PORT=8282; fi
+can_claim() { case " $NO_CLAIM " in *" $1 "*) echo false;; *) echo true;; esac; }
+CLAIMANTS=$(for m in "${NODES[@]}"; do [ "$(can_claim "$m")" = true ] && printf '%s,' "${ADDR[$m]}"; done | sed 's/,$//')
+mcc_self() {  # node: this node's own CSE (an MN-CSE under STANDBY_IN)
+  if [ "$STANDBY_IN" = true ]; then
+    printf 'sui.cse.id=%s\nsui.cse.name=%s\nsui.cse.type=2\nsui.cse.poa=http://%s:8282/\nsui.mcc.register.when.parent=true\n' \
+      "$(inv_mn_cse_id "$1")" "$(inv_mn_cse_name "$1")" "${IP[$1]}"
+  else
+    printf 'sui.cse.id=%s\nsui.cse.name=%s\nsui.cse.type=%s\n' "${INV_CSEID[$1]}" "$(inv_cse_name "$1")" "$(inv_cst "$1")"
+  fi
+}
+mcc_peer() {  # node: where the others register when this node is parent
+  if [ "$STANDBY_IN" = true ]; then echo "sui.mcc.peer.${ADDR[$1]}=in-cse|in-name|1|http://${IP[$1]}:8283/"
+  else echo "sui.mcc.peer.${ADDR[$1]}=${INV_CSEID[$1]}|$(inv_cse_name "$1")|$(inv_cst "$1")|http://${IP[$1]}:8282/"; fi
+}
+
 # ---------------------------------------------------------------- generators
 gen_sui_properties() {  # node
   local n=$1 cli
@@ -143,8 +171,19 @@ sui.clock.id=0x6
 sui.node.address=${ADDR[$n]}
 sui.gas.budget=20000000
 mqtt.broker.url=tcp://${IP[$n]}:1883
-failover.heartbeat.period.ms=5000
+# v11: beats every second; a follower suspects the parent after 3 s of silence,
+# confirms by probing it directly, and only then attests (EarlyClaimCoordinator).
+# heartbeat.timeout stays 15 s: it bounds beat freshness and the lease-claim path.
+failover.heartbeat.period.ms=$HB_PERIOD_MS
 failover.heartbeat.timeout.ms=15000
+failover.suspect.after.ms=$SUSPECT_MS
+# v11 quorum early claim: on only after the council enabled it on chain
+# (failover::set_early_claim_config); quorum and max age must match that call.
+failover.early.claim.enabled=$EARLY_CLAIM
+failover.early.quorum=$EARLY_QUORUM
+failover.early.max.age.ms=$EARLY_MAX_AGE_MS
+failover.can.claim=$(can_claim "$n")
+failover.claimants=$CLAIMANTS
 failover.lease.anchor.period.ms=600000
 failover.parent.selfcheck.period.ms=15000
 # This node's OWN trust AdminCap (trust::grant_admin_registered -> ${ADDR[$n]}).
@@ -215,13 +254,25 @@ trust.membership.cache.ttl.ms=60000
 #sui.rpc.url=https://fullnode.testnet.sui.io:443        (legacy; unused for chain I/O since GraphQL)
 #sui.keystore.path=\${user.home}/.sui/sui_config/sui.keystore   (container mounts /root/.sui/sui_config)
 #sui.poa.file.path=/etc/sui-cluster/current-parent-poa
-#sui.role.switch.enabled=false
 
 # --- advertised Point-of-Access while this node holds the parent role.
 # FailoverManager publishes it on taking up parent duties and re-checks it on
 # every lease anchor (it used to be published only after a claim, so the
 # initial parent and any restarted parent never advertised one).
-sui.parent.poa=http://${IP[$n]}:8282/
+sui.parent.poa=http://${IP[$n]}:$PARENT_PORT/
+
+# --- oneM2M Mcc registration that follows the on-chain parent (failover.MccRegistrar).
+# Each node has its own CSE-ID; while another node is parent this one registers
+# there as a <remoteCSE> and deregisters from the previous parent. OM2M's own
+# upward registration is off (cseAuthentication=false in config.ini, set by
+# 04_cutover.sh prepare) because it only runs on an empty database and cannot
+# follow a moving parent. Resource ids of this CSE are mapped onto the
+# cluster-wide /in-cse/... keys that the on-chain policy and tokens use.
+sui.mcc.enabled=true
+$(mcc_self "$n")
+sui.resource.canonical.cse.id=in-cse
+sui.resource.canonical.cse.name=in-name
+$(for m in "${NODES[@]}"; do mcc_peer "$m"; done)
 
 # --- durable trust state. The default (/tmp inside the container) lives in the
 # container's writable layer: it survives a restart but NOT a recreation, which

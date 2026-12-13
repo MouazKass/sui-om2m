@@ -31,7 +31,7 @@ for _f in deploy/v8/deployment.env deploy/v9/deployment.env; do
 done
 [ -n "${PKG_V10:-}" ] || { echo "ERROR: scripts/env.sh: PKG_V10 not in deploy/v9/deployment.env" >&2; return 1 2>/dev/null || exit 1; }
 
-export PKG="$PKG_V10"
+export PKG="${PKG_V11:-$PKG_V10}"   # newest package
 export PKG_ORIGINAL="$PKG_V8"
 
 # Names used by older scripts and docs, mapped onto the generated ones.

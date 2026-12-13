@@ -73,6 +73,9 @@ public final class SuiDasService implements InterworkingService {
 
     private final SuiConfig cfg;
     private final PtbBuilder ptb;
+    /** v11: set inside a node's warm-standby /in-cse; null on the MN-CSE. */
+    private volatile org.eclipse.om2m.sui.failover.StandbyGuard standby;
+    public void setStandbyGuard(org.eclipse.om2m.sui.failover.StandbyGuard g) { this.standby = g; }
     private volatile NativePtbBuilder nativePtb;
     private final String apocPath;
 
@@ -237,7 +240,21 @@ public final class SuiDasService implements InterworkingService {
         // 3. Pull the decision inputs from the standard request.
         String originator = dasRequest.getOriginator();
         BigInteger operation = dasRequest.getOperation();
-        String resourceId = dasRequest.getTargetedResourceID();
+        String rawResourceId = dasRequest.getTargetedResourceID();
+        // v11: a standby /in-cse decides nothing until the chain names its node parent.
+        org.eclipse.om2m.sui.failover.StandbyGuard sg = standby;
+        if (sg != null && !sg.active()) {
+            LOG.info("Sui DENY (standby /in-cse, this node is not parent): originator="
+                     + dasRequest.getOriginator() + " resource=" + rawResourceId);
+            response.setResponseStatusCode(ResponseStatusCode.ACCESS_DENIED);
+            return response;
+        }
+        // Each node has its own CSE-ID (Mcc registration needs unique ids), but the
+        // on-chain policy, device binding and token index are keyed by one
+        // cluster-wide id. Map this CSE's own ids onto it: /mn-cse-2/Csui-dac-ae
+        // -> /in-cse/Csui-dac-ae. Ids of other CSEs pass through unchanged.
+        String resourceId = org.eclipse.om2m.sui.failover.MccRegistrar.canonicalResource(
+                rawResourceId, cfg.cseId, cfg.cseName, cfg.canonicalCseId, cfg.canonicalCseName);
 
         // 3b. Record which of the two inbound routes this decision came from.
         //
@@ -271,6 +288,7 @@ public final class SuiDasService implements InterworkingService {
         LOG.info((viaDac ? "Sui DAC consult" : "Sui NOTIFY consult")
                  + ": originator=" + originator
                  + " resource=" + resourceId
+                 + (resourceId != null && !resourceId.equals(rawResourceId) ? " (local " + rawResourceId + ")" : "")
                  + " op=" + operation);
 
         // 4. Resolve Sui-side identifiers. The originator -> Sui address and

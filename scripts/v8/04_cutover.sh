@@ -30,6 +30,11 @@
 #                            definitions 'switch' uses; durable state is kept
 #   04_cutover.sh rollback   back to v7 (the stopped v7 containers, or after
 #                            cleanup a recreation from :rpiN-v7-final), config, scripts
+#   04_cutover.sh rollback-mcc  undo the Mcc-registration rollout (2026-12):
+#                            restore the :rpiN-v8-premcc image and the config
+#                            saved by the first 'prepare' that built per-node
+#                            CSE-IDs, and redeploy; the old resource DB
+#                            (~/sui-runtime-config/om2m-db) was never touched
 #   04_cutover.sh cleanup    after verify passes: remove the v7 containers and
 #                            their unrotated logs (~8 GB per node, run 2026-11-10).
 #                            'rollback' then recreates v7 from :rpiN-v7-final
@@ -74,11 +79,20 @@ wsl_run() { printf '%s\n' "$1" | wsl.exe -d Ubuntu -- bash -s 2>&1 | tr -d '\r';
 say() { echo; echo "=== $* ==="; }
 
 # Remote environment shared by all node-side snippets.
+# v11: the generated config says whether this node runs a warm-standby /in-cse
+# (STANDBY_IN in deploy/v9/plugin-target.env). Then the node's own CSE is an
+# MN-CSE (rpi1: mn-cse-0) and a second container om2m-in serves /in-cse on 8283.
+standby_in() { grep -q '^sui.mcc.register.when.parent=true' "$REPO/deploy/v8/nodes/$1/sui.properties" 2>/dev/null && echo true || echo false; }
+
 remote_env() {
+  local ct=mn-cse id name sb; sb=$(standby_in "$1")
+  if [ "$sb" = true ]; then id=$(inv_mn_cse_id "$1"); name=$(inv_mn_cse_name "$1")
+  else id=${INV_CSEID[$1]}; name=$(inv_cse_name "$1"); [ "$(inv_cst "$1")" = 1 ] && ct=in-cse; fi
   cat <<EOF
 set -euo pipefail
 NAME=$1; IMG=$IMG; RT=$RT; STAMP=$STAMP
 PRODUCT=$PRODUCT; CONF=$CONF; JAR_IN=$JAR_IN
+CSE_ID=$id; CSE_NAME=$name; CSE_TYPE=$ct; NODE_IP=${IP[$1]}; STANDBY_IN=$sb
 EOF
 }
 
@@ -152,6 +166,18 @@ else
 fi
 [ "$ct" = "org.eclipse.om2m.cseType=in-cse" ] || { echo "FATAL: config.ini has '$ct' (FM4)"; exit 1; }
 
+# Rollback point for the Mcc-registration rollout (2026-12): the image and
+# config that ran before per-node CSE-IDs, kept once ('rollback-mcc').
+if docker image inspect "$IMG:$NAME-v8" >/dev/null 2>&1 && ! docker image inspect "$IMG:$NAME-v8-premcc" >/dev/null 2>&1; then
+  if [ "$(docker run --rm --entrypoint sh "$IMG:$NAME-v8" -c "grep -E '^org.eclipse.om2m.cseAuthentication=' $CONF/config.ini" || true)" != "org.eclipse.om2m.cseAuthentication=false" ]; then
+    docker tag "$IMG:$NAME-v8" "$IMG:$NAME-v8-premcc"
+    mkdir -p "$RT/premcc-backup"
+    cp "$RT/sui.properties" "$RT/sui.mappings.properties" "$RT/premcc-backup/"
+    sudo cp /usr/local/bin/provision-das.sh /usr/local/bin/das-watchdog.sh "$RT/premcc-backup/"
+    echo "Mcc rollback point: $IMG:$NAME-v8-premcc + $RT/premcc-backup/"
+  fi
+fi
+
 # Rollback point: snapshot of the live v7 container (once). Never on a
 # post-v7 node: its om2m-active is a v8 container.
 if [ "$V7_NODE" = yes ]; then
@@ -175,18 +201,26 @@ fi
 docker rm -f om2m-v8-prep >/dev/null 2>&1 || true
 cat > "$RT/v8/durable-db.sh" <<'DBEOF'
 set -e
-CONF="$1"
+CONF="$1"; CSE_ID="$2"; CSE_NAME="$3"; CSE_TYPE="$4"; NODE_IP="$5"
 rm -rf "$CONF/org.eclipse.osgi"
+# Per-node CSE identity (Mcc registration, 2026-12). Every node used to run the
+# same in-cse/in-name; registration needs a unique CSE-ID per node. OM2M's own
+# upward registration stays off (cseAuthentication=false): it only runs on an
+# empty DB and cannot follow the moving parent, so the plugin's MccRegistrar
+# registers at the current on-chain parent instead. cseType is in-cse for the
+# IN-CSE node and mn-cse for the others; with OM2M's registration off this does
+# not bring back the FM4 5103 loop. cseBaseAddress was rpi1's on every node.
+sed -i -E "s/^org\.eclipse\.om2m\.cseBaseId=.*/org.eclipse.om2m.cseBaseId=$CSE_ID/; s/^org\.eclipse\.om2m\.cseBaseName=.*/org.eclipse.om2m.cseBaseName=$CSE_NAME/; s/^org\.eclipse\.om2m\.cseType=.*/org.eclipse.om2m.cseType=$CSE_TYPE/; s/^org\.eclipse\.om2m\.cseAuthentication=.*/org.eclipse.om2m.cseAuthentication=false/; s/^org\.eclipse\.om2m\.cseBaseAddress=.*/org.eclipse.om2m.cseBaseAddress=$NODE_IP/" "$CONF/config.ini"
 sed -i -E 's/^org\.eclipse\.om2m\.dbReset=.*/org.eclipse.om2m.dbReset=false/' "$CONF/config.ini"
 sed -i -E 's#^org\.eclipse\.om2m\.dbUrl=.*#org.eclipse.om2m.dbUrl=jdbc\\:h2\\:./database/mndb;MULTI_THREADED\\=1;WRITE_DELAY\\=0#' "$CONF/config.ini"
 DBEOF
-docker create --name om2m-v8-prep --entrypoint sh "$BASE" /durable-db.sh "$CONF" >/dev/null
+docker create --name om2m-v8-prep --entrypoint sh "$BASE" /durable-db.sh "$CONF" "$CSE_ID" "$CSE_NAME" "$CSE_TYPE" "$NODE_IP" >/dev/null
 docker cp "$RT/v8/durable-db.sh" om2m-v8-prep:/durable-db.sh
 docker start -a om2m-v8-prep
 docker cp "$RT/v8/sui.jar" "om2m-v8-prep:$JAR_IN"
 docker commit \
   --change 'ENTRYPOINT ["/root/start_scripts/start_arm64.sh"]' \
-  --change 'CMD ["8282","in-cse","9090"]' \
+  --change "CMD [\"8282\",\"$CSE_TYPE\",\"9090\"]" \
   om2m-v8-prep "$IMG:$NAME-v8" >/dev/null
 docker rm om2m-v8-prep >/dev/null
 inimg=$(docker run --rm --entrypoint sha256sum "$IMG:$NAME-v8" "$JAR_IN" | cut -d' ' -f1)
@@ -195,8 +229,32 @@ docker run --rm --entrypoint sh "$IMG:$NAME-v8" -c "[ ! -d $CONF/org.eclipse.osg
   || { echo "FATAL: Equinox cache still present in v8 image"; exit 1; }
 docker run --rm --entrypoint sh "$IMG:$NAME-v8" -c "grep -qx 'org.eclipse.om2m.dbReset=false' $CONF/config.ini && grep -q 'WRITE_DELAY' $CONF/config.ini" \
   || { echo "FATAL: durable DB settings missing from config.ini"; exit 1; }
+want_ids="org.eclipse.om2m.cseAuthentication=false org.eclipse.om2m.cseBaseAddress=$NODE_IP org.eclipse.om2m.cseBaseId=$CSE_ID org.eclipse.om2m.cseBaseName=$CSE_NAME org.eclipse.om2m.cseType=$CSE_TYPE"
+got_ids=$(docker run --rm --entrypoint sh "$IMG:$NAME-v8" -c "grep -E '^org.eclipse.om2m.(cseBaseId|cseBaseName|cseType|cseAuthentication|cseBaseAddress)=' $CONF/config.ini" | sort | tr '\n' ' ' | sed 's/ $//')
+[ "$got_ids" = "$want_ids" ] || { echo "FATAL: CSE identity in image is '$got_ids', want '$want_ids'"; exit 1; }
+echo "CSE identity: /$CSE_ID ($CSE_NAME, $CSE_TYPE, $NODE_IP), OM2M self-registration off"
 echo "durable OM2M DB: $(docker run --rm --entrypoint sh "$IMG:$NAME-v8" -c "grep -E '^org.eclipse.om2m.db(Reset|Url)=' $CONF/config.ini" | tr '\n' ' ')"
 echo "image $IMG:$NAME-v8 built: bundle verified, Equinox cache cleared"
+
+# v11: the warm-standby /in-cse image: same bundle, identity in-cse/in-name/in-cse.
+if [ "$STANDBY_IN" = true ]; then
+  docker rm -f om2m-v8-prep >/dev/null 2>&1 || true
+  docker create --name om2m-v8-prep --entrypoint sh "$BASE" /durable-db.sh "$CONF" in-cse in-name in-cse "$NODE_IP" >/dev/null
+  docker cp "$RT/v8/durable-db.sh" om2m-v8-prep:/durable-db.sh
+  docker start -a om2m-v8-prep
+  docker cp "$RT/v8/sui.jar" "om2m-v8-prep:$JAR_IN"
+  docker commit \
+    --change 'ENTRYPOINT ["/root/start_scripts/start_arm64.sh"]' \
+    --change 'CMD ["8282","in-cse","9090"]' \
+    om2m-v8-prep "$IMG:$NAME-v8-in" >/dev/null
+  docker rm om2m-v8-prep >/dev/null
+  inimg=$(docker run --rm --entrypoint sha256sum "$IMG:$NAME-v8-in" "$JAR_IN" | cut -d' ' -f1)
+  [ "$inimg" = "$WANT" ] || { echo "FATAL: bundle in standby image $inimg != $WANT"; exit 1; }
+  got_ids=$(docker run --rm --entrypoint sh "$IMG:$NAME-v8-in" -c "grep -E '^org.eclipse.om2m.(cseBaseId|cseType|cseAuthentication)=' $CONF/config.ini" | sort | tr '\n' ' ' | sed 's/ $//')
+  [ "$got_ids" = "org.eclipse.om2m.cseAuthentication=false org.eclipse.om2m.cseBaseId=in-cse org.eclipse.om2m.cseType=in-cse" ] \
+    || { echo "FATAL: standby identity is '$got_ids'"; exit 1; }
+  echo "image $IMG:$NAME-v8-in built: warm-standby /in-cse"
+fi
 
 # Durable broker config is the generated loop-free mesh; keep the old one once.
 if [ "$V7_NODE" = yes ]; then
@@ -239,12 +297,13 @@ docker image inspect "$IMG:$NAME-v8" >/dev/null || { echo "FATAL: no v8 image"; 
 # Retire the current containers: switch keeps the v7 ones for rollback,
 # redeploy just replaces the v8 ones.
 if [ "$MODE" = switch ]; then
+  docker rm -f om2m-in >/dev/null 2>&1 || true
   docker stop mosquitto om2m-active >/dev/null
   docker rename mosquitto mosquitto-v7-old && docker update --restart no mosquitto-v7-old >/dev/null
   docker rename om2m-active om2m-v7-old && docker update --restart no om2m-v7-old >/dev/null
 else
   # (a freshly onboarded node has neither container yet)
-  for c in mosquitto om2m-active; do
+  for c in mosquitto om2m-active om2m-in; do
     if docker inspect "$c" >/dev/null 2>&1; then docker rm -f "$c" >/dev/null; fi
   done
 fi
@@ -261,7 +320,16 @@ cp "$RT/sui.mappings.properties" /tmp/sui.mappings.properties
 # must be one too (an empty file here made rpi4's first deploy fail, 2026-11-10).
 [ -f /tmp/current-parent-poa ] && [ ! -s /tmp/current-parent-poa ] && rm -f /tmp/current-parent-poa
 mkdir -p /tmp/current-parent-poa
-mkdir -p "$RT/om2m-db"
+# The resource DB belongs to one CSE-ID: a node's in-cse DB stays in om2m-db
+# (also the DB that rollback-mcc returns to); a node with its own CSE-ID gets
+# om2m-db-<cse-id>. The id is read from the image, so a rollback image picks its DB.
+IMG_CSE=$(docker run --rm --entrypoint sh "$IMG:$NAME-v8" -c "grep -E '^org.eclipse.om2m.cseBaseId=' $CONF/config.ini" | cut -d= -f2)
+[ -n "$IMG_CSE" ] || { echo "FATAL: no cseBaseId in $IMG:$NAME-v8"; exit 1; }
+if [ "$IMG_CSE" = in-cse ]; then DBDIR="$RT/om2m-db"; else DBDIR="$RT/om2m-db-$IMG_CSE"; fi
+mkdir -p "$DBDIR"
+# A newer sui CLI than the one baked into the image (council votes, upgrade
+# signatures): ~/sui-runtime-config/bin/sui, mounted over /usr/local/bin/sui.
+SUI_MOUNT=""; [ -x "$RT/bin/sui" ] && SUI_MOUNT="-v $RT/bin/sui:/usr/local/bin/sui:ro"
 
 # --- THE container definitions (the only place they live) ---
 # Broker first, so the mesh is up when the CSE starts gossiping.
@@ -281,9 +349,40 @@ docker run -d --name om2m-active --restart unless-stopped \
   -v "$RT/sui.mappings.properties:$CONF/sui.mappings.properties" \
   -v /tmp/current-parent-poa:/tmp/current-parent-poa \
   -v "$RT/state:/var/lib/sui-om2m" \
-  -v "$RT/om2m-db:$PRODUCT/database" \
+  -v "$DBDIR:$PRODUCT/database" \
+  $SUI_MOUNT \
   "$IMG:$NAME-v8" >/dev/null
-echo "CSE started on $IMG:$NAME-v8 (resource DB on the host: $RT/om2m-db)"
+echo "CSE /$IMG_CSE started on $IMG:$NAME-v8 (resource DB on the host: $DBDIR)"
+
+# v11: the warm-standby /in-cse. Same plugin, run in standby mode: no failover,
+# no trust engine, no Mcc; its DAS refuses every consult until the chain names
+# this node parent. It pays gas from the address balance so it never contends
+# with the MN-CSE for the node's gas coin (both sign as the node).
+if [ "$STANDBY_IN" = true ]; then
+  docker image inspect "$IMG:$NAME-v8-in" >/dev/null || { echo "FATAL: no standby image (run prepare)"; exit 1; }
+  { cat "$RT/sui.properties"
+    echo; echo "# --- warm-standby /in-cse overrides (04_cutover.sh) ---"
+    echo "sui.standby.mode=true"; echo "sui.mcc.enabled=false"; echo "failover.early.claim.enabled=false"
+    echo "sui.cse.id=in-cse"; echo "sui.cse.name=in-name"; echo "sui.cse.type=1"
+    echo "sui.gas.source=address"
+    echo "sui.das.deny.log.path=/var/lib/sui-om2m/deny-log.jsonl"; } > "$RT/sui-standby.properties"
+  mkdir -p "$RT/om2m-db-standby" "$RT/state-standby"
+  docker run -d --name om2m-in --restart unless-stopped \
+    --log-driver json-file --log-opt max-size=50m --log-opt max-file=5 \
+    -e JAVA_TOOL_OPTIONS=-Xmx384m \
+    -p 8283:8282 \
+    -v /home/user/.sui/sui_config:/root/.sui/sui_config:ro \
+    -v "$RT/sui-standby.properties:$CONF/sui.properties" \
+    -v "$RT/sui.mappings.properties:$CONF/sui.mappings.properties" \
+    -v /tmp/current-parent-poa:/tmp/current-parent-poa \
+    -v "$RT/state-standby:/var/lib/sui-om2m" \
+    -v "$RT/om2m-db-standby:$PRODUCT/database" \
+    $SUI_MOUNT \
+    "$IMG:$NAME-v8-in" >/dev/null
+  echo "standby /in-cse started on $IMG:$NAME-v8-in, port 8283 (resource DB: $RT/om2m-db-standby)"
+elif docker inspect om2m-in >/dev/null 2>&1; then
+  docker rm -f om2m-in >/dev/null; echo "standby /in-cse removed (STANDBY_IN=false)"
+fi
 
 sudo install -m 755 "$RT/v8/provision-das.sh" /usr/local/bin/provision-das.sh
 sudo install -m 755 "$RT/v8/das-watchdog.sh"  /usr/local/bin/das-watchdog.sh
@@ -293,7 +392,12 @@ EOF
 }
 
 provision_node() {
-  ssh_n "$1" 'for i in $(seq 1 60); do c=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8282/~/in-cse -H "X-M2M-Origin: admin:admin"); [ "$c" = "200" ] && break; sleep 5; done; echo "CSE: HTTP $c"; /usr/local/bin/provision-das.sh'
+  ssh_n "$1" 'for pair in om2m-active:8282 om2m-in:8283; do C=${pair%%:*}; P=${pair#*:}
+    docker inspect "$C" >/dev/null 2>&1 || continue
+    CSE=$(docker exec "$C" sh -c "grep -E ^org.eclipse.om2m.cseBaseId= '"$CONF"'/config.ini" | cut -d= -f2)
+    for i in $(seq 1 60); do c=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:$P/~/$CSE -H "X-M2M-Origin: admin:admin"); [ "$c" = "200" ] && break; sleep 5; done
+    echo "CSE /$CSE ($C): HTTP $c"; OM2M_CONTAINER=$C BASE=http://127.0.0.1:$P /usr/local/bin/provision-das.sh
+  done'
 }
 
 switch() {
@@ -308,17 +412,39 @@ redeploy() {
 
 verify() {
   for n in "${NODES[@]}"; do
-    say "verify $n"
-    ssh_n "$n" 'docker ps --format "{{.Names}} {{.Image}} {{.Status}}" | grep -E "om2m-active|mosquitto" | grep -v old
-      echo "CSE: $(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8282/~/in-cse -H "X-M2M-Origin: admin:admin")"
+    say "verify $n (/${INV_CSEID[$n]})"
+    ssh_n "$n" "C=${INV_CSEID[$n]}; N=$(inv_cse_name "$n"); "'docker ps --format "{{.Names}} {{.Image}} {{.Status}}" | grep -E "om2m-active|mosquitto" | grep -v old
+      echo "CSE /$C: $(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8282/~/$C -H "X-M2M-Origin: admin:admin")"
       echo "restart policy: $(docker inspect om2m-active --format "{{.HostConfig.RestartPolicy.Name}}"), log: $(docker inspect om2m-active --format "{{json .HostConfig.LogConfig.Config}}")"
-      docker logs --since 15m om2m-active 2>&1 | grep -iE "NativePtbBuilder ready|Lease anchored|PoA published|Lease anchor failed|B6 observer epoch|Exception|ERROR" | tail -6
-      for r in sui-das sui-dac-ae; do echo "$r: $(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8282/~/in-cse/in-name/$r -H "X-M2M-Origin: admin:admin")"; done'
+      docker logs --since 15m om2m-active 2>&1 | grep -iE "NativePtbBuilder ready|Lease anchored|PoA published|Lease anchor failed|B6 observer epoch|\[mcc\]|Exception|ERROR" | tail -8
+      echo "remoteCSEs: $(curl -s "http://127.0.0.1:8282/~/$C?fu=1&ty=16" -H "X-M2M-Origin: admin:admin" -H "Accept: application/json" | tr -d " 
+")"
+      for r in sui-das sui-dac-ae; do echo "$r: $(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8282/~/$C/$N/$r -H "X-M2M-Origin: admin:admin")"; done'
   done
   say "gossip wire format on the mesh (expect v2)"
   ssh_n "$DAS" 'timeout 15 docker exec mosquitto mosquitto_sub -h 127.0.0.1 -t "om2m/trust/obs/#" 2>/dev/null | cut -c1-40 | sort | uniq -c | head'
   say "C2: ordinary RETRIEVE on the DAC-protected AE as Csensor-001 (mapped on $DAS)"
-  ssh_n "$DAS" 'curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:8282/~/in-cse/in-name/sui-dac-ae -H "X-M2M-Origin: Csensor-001" -H "Accept: application/json"; sleep 6; docker logs --since 30s om2m-active 2>&1 | grep -iE "Sui (GRANT|DENY)|No Sui mapping|DAC consult" | tail -4'
+  ssh_n "$DAS" "C=${INV_CSEID[$DAS]}; N=$(inv_cse_name "$DAS"); "'curl -s -o /dev/null -w "HTTP %{http_code}
+" http://127.0.0.1:8282/~/$C/$N/sui-dac-ae -H "X-M2M-Origin: Csensor-001" -H "Accept: application/json"; sleep 6; docker logs --since 30s om2m-active 2>&1 | grep -iE "Sui (GRANT|DENY)|No Sui mapping|DAC consult" | tail -4'
+}
+
+rollback_mcc() {
+  for n in "${NODES[@]}"; do
+    say "rollback-mcc $n"
+    { remote_env "$n"; cat <<'EOF'
+docker image inspect "$IMG:$NAME-v8-premcc" >/dev/null 2>&1 || { echo "FATAL: no $IMG:$NAME-v8-premcc - nothing to roll back to"; exit 1; }
+[ -f "$RT/premcc-backup/sui.properties" ] || { echo "FATAL: no $RT/premcc-backup/sui.properties"; exit 1; }
+docker tag "$IMG:$NAME-v8" "$IMG:$NAME-v8-mcc-rolledback" 2>/dev/null || true
+docker tag "$IMG:$NAME-v8-premcc" "$IMG:$NAME-v8"
+docker rm -f om2m-in >/dev/null 2>&1 || true
+cp "$RT/premcc-backup/sui.properties" "$RT/premcc-backup/sui.mappings.properties" "$RT/v8/"
+cp "$RT/premcc-backup/provision-das.sh" "$RT/premcc-backup/das-watchdog.sh" "$RT/v8/"
+echo "$NAME: :$NAME-v8 is the pre-Mcc image again; config + host scripts restored to $RT/v8/"
+EOF
+    } | ssh_n "$n" bash -s
+    deploy_node "$n" redeploy
+  done
+  for n in "${NODES[@]}"; do say "provision $n"; provision_node "$n"; done
 }
 
 rollback() {
@@ -377,5 +503,6 @@ cleanup() {
 
 case "$CMD" in
   prepare|cluster|config|switch|redeploy|verify|mesh|rollback|cleanup) "$CMD" ;;
-  *) sed -n '2,33p' "$0"; exit 1 ;;
+  rollback-mcc) rollback_mcc ;;
+  *) sed -n '2,38p' "$0"; exit 1 ;;
 esac

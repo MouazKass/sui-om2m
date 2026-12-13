@@ -252,6 +252,14 @@ On container recreation from the base image, EITHER:
   - re-apply: sed -i 's/^org.eclipse.om2m.cseType=IN$/org.eclipse.om2m.cseType=in-cse/' \
       .../configuration/config.ini  (then docker restart)
 Verify: in-cse=200 and `docker logs | grep -c 5103` == 0.
+
+**Since 2026-12-09 this is handled by `04_cutover.sh prepare`.** Every `:rpiN-v8` image gets
+the node's own CSE-ID, its cseType (in-cse for rpi1, mn-cse for the others) and
+`org.eclipse.om2m.cseAuthentication=false`, which turns OM2M's own upward registration off.
+The plugin registers each node over Mcc at the current on-chain parent. Check a node with
+`curl http://127.0.0.1:8282/~/<cse-id>?fu=1&ty=16` (its `<remoteCSE>` list: a follower holds
+only the parent; the parent holds every registered follower). Undo with
+`04_cutover.sh rollback-mcc`. See DOCKER.md "CURRENT".
 ## DAS provisioning and how requests reach the Sui DAS
 
 ### Two paths into the DAS

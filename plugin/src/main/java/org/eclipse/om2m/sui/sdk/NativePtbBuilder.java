@@ -527,6 +527,89 @@ public final class NativePtbBuilder {
     }
 
     /**
+     * v11: failover::claim_parent_quorum(cluster, id_reg, trust_reg, pubkeys,
+     * signatures, signed_at_ms, clock): take over before the lease expires on
+     * the attestations of a quorum of other nodes (see failover.EarlyClaim).
+     * Same native path as {@link #claimParent}.
+     */
+    public Result claimParentQuorum(String requesterAddress, String clusterId,
+                                    java.util.List<byte[]> pubkeys, java.util.List<byte[]> signatures,
+                                    java.util.List<Long> signedAtMs) {
+        return withStaleRetry(() -> claimParentQuorumOnce(requesterAddress, clusterId, pubkeys, signatures, signedAtMs));
+    }
+
+    private Result claimParentQuorumOnce(String requesterAddress, String clusterId,
+                                         java.util.List<byte[]> pubkeys, java.util.List<byte[]> signatures,
+                                         java.util.List<Long> signedAtMs) {
+        long t0 = System.nanoTime();
+        try {
+            Ed25519Signer.Keypair kp = keystore.get(requesterAddress);
+            if (kp == null) kp = keystore.get(requesterAddress.toLowerCase());
+            if (kp == null) return new Result(false, null, ms(t0), "no keypair for " + requesterAddress);
+
+            SuiObjectFetcher.ObjectInfo cluster  = fetcher.getObject(clusterId);
+            SuiObjectFetcher.ObjectInfo idReg    = fetcher.getObject(cfg.identityRegistryId);
+            SuiObjectFetcher.ObjectInfo trustReg = fetcher.getObject(cfg.trustRegistryId);
+            SuiObjectFetcher.ObjectInfo clock    = fetcher.getObject(cfg.suiClockId);
+            long gasPrice = fetcher.getReferenceGasPrice();
+            GasPlan gas = fetcher.planGas(requesterAddress, cfg.gasBudget, cfg.gasSource);
+            logGasPlan(gas);
+
+            SuiPtbEncoder enc = new SuiPtbEncoder();
+            int iCluster = enc.addInput(SuiPtbEncoder.CallArg.sharedObject(
+                    new SuiPtbEncoder.SharedRef(BcsEncoder.hexTo32(clusterId), cluster.version, true)));
+            int iId      = enc.addInput(SuiPtbEncoder.CallArg.sharedObject(
+                    new SuiPtbEncoder.SharedRef(BcsEncoder.hexTo32(cfg.identityRegistryId), idReg.version, false)));
+            int iTrust   = enc.addInput(SuiPtbEncoder.CallArg.sharedObject(
+                    new SuiPtbEncoder.SharedRef(BcsEncoder.hexTo32(cfg.trustRegistryId), trustReg.version, false)));
+            int iPks  = enc.addInput(SuiPtbEncoder.CallArg.pure(bcsVecOfBytes(pubkeys)));
+            int iSigs = enc.addInput(SuiPtbEncoder.CallArg.pure(bcsVecOfBytes(signatures)));
+            int iAts  = enc.addInput(SuiPtbEncoder.CallArg.pure(bcsVecOfU64(signedAtMs)));
+            int iClock   = enc.addInput(SuiPtbEncoder.CallArg.sharedObject(
+                    new SuiPtbEncoder.SharedRef(BcsEncoder.hexTo32(cfg.suiClockId), clock.version, false)));
+
+            enc.addMoveCall(new SuiPtbEncoder.MoveCall(
+                    cfg.packageId, "failover", "claim_parent_quorum",
+                    java.util.Arrays.asList(
+                        SuiPtbEncoder.Arg.input(iCluster), SuiPtbEncoder.Arg.input(iId),
+                        SuiPtbEncoder.Arg.input(iTrust), SuiPtbEncoder.Arg.input(iPks),
+                        SuiPtbEncoder.Arg.input(iSigs), SuiPtbEncoder.Arg.input(iAts),
+                        SuiPtbEncoder.Arg.input(iClock))));
+
+            byte[] txBytes = enc.encodeTransactionData(BcsEncoder.hexTo32(requesterAddress), gas, gasPrice, cfg.gasBudget);
+            String txB64 = java.util.Base64.getEncoder().encodeToString(txBytes);
+            String sigB64 = Ed25519Signer.signTransaction(txBytes, kp);
+            JsonNode result = rpc.executeTransactionBlock(txB64, java.util.Collections.singletonList(sigB64));
+            String digest = result.path("digest").asText();
+            String status = result.path("effects").path("status").path("status").asText();
+            if ("success".equals(status)) return new Result(true, digest, ms(t0), null);
+            return new Result(false, digest, ms(t0), result.path("effects").path("status").path("error").asText());
+        } catch (Exception e) {
+            return new Result(false, null, ms(t0), e.getMessage());
+        }
+    }
+
+    /** BCS vector<vector<u8>>. */
+    static byte[] bcsVecOfBytes(java.util.List<byte[]> items) {
+        BcsEncoder e = new BcsEncoder();
+        e.writeUleb128(items.size());
+        for (byte[] b : items) { e.writeUleb128(b.length); e.writeRawBytes(b); }
+        return e.toBytes();
+    }
+
+    /** BCS vector<u64> (little-endian). */
+    static byte[] bcsVecOfU64(java.util.List<Long> items) {
+        BcsEncoder e = new BcsEncoder();
+        e.writeUleb128(items.size());
+        for (long v : items) {
+            byte[] le = new byte[8];
+            for (int i = 0; i < 8; i++) le[i] = (byte) (v >>> (8 * i));
+            e.writeRawBytes(le);
+        }
+        return e.toBytes();
+    }
+
+    /**
      * Submit failover::renew_lease(cluster, new_lease_ms, clock) as the
      * current parent. This is the lease anchor.
      *

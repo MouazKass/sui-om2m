@@ -429,6 +429,61 @@ module om2m_access::quorum_tests {
         finish(sc, clk);
     }
 
+    // v11: the council enables the quorum early claim with the cluster cap it holds.
+    #[test]
+    fun early_claim_enabled_via_council() {
+        let (mut sc, clk) = setup();
+        ts::next_tx(&mut sc, ADMIN);
+        let caddr = {
+            let cl = ts::take_shared<Cluster>(&sc);
+            let a = object::id_address(&cl);
+            ts::return_shared(cl);
+            a
+        };
+        let pid = propose_as(&mut sc, N3, quorum::act_cluster_set_early_claim(), caddr, b"", 3, 60_000, 30_000, TTL, &clk);
+        approve_as(&mut sc, N1, pid, &clk);
+        ts::next_tx(&mut sc, N1);
+        {
+            let mut council = ts::take_shared<Council>(&sc);
+            let mut cl = ts::take_shared<Cluster>(&sc);
+            let treg = ts::take_shared<TrustRegistry>(&sc);
+            quorum::execute_cluster_early_claim(&mut council, pid, &mut cl, &treg, &clk, ts::ctx(&mut sc));
+            let (q, cd, age) = failover::early_claim_config(&cl);
+            assert!(q == 3 && cd == 60_000 && age == 30_000, 0);
+            ts::return_shared(treg);
+            ts::return_shared(cl);
+            ts::return_shared(council);
+        };
+        finish(sc, clk);
+    }
+
+    // A gate proposal cannot be executed as an early-claim change.
+    #[test]
+    #[expected_failure(abort_code = 6, location = om2m_access::quorum)]
+    fun early_claim_needs_its_own_action() {
+        let (mut sc, clk) = setup();
+        ts::next_tx(&mut sc, ADMIN);
+        let caddr = {
+            let cl = ts::take_shared<Cluster>(&sc);
+            let a = object::id_address(&cl);
+            ts::return_shared(cl);
+            a
+        };
+        let pid = propose_as(&mut sc, N3, quorum::act_cluster_set_gate(), caddr, b"", 3, 0, 0, TTL, &clk);
+        approve_as(&mut sc, N1, pid, &clk);
+        ts::next_tx(&mut sc, N1);
+        {
+            let mut council = ts::take_shared<Council>(&sc);
+            let mut cl = ts::take_shared<Cluster>(&sc);
+            let treg = ts::take_shared<TrustRegistry>(&sc);
+            quorum::execute_cluster_early_claim(&mut council, pid, &mut cl, &treg, &clk, ts::ctx(&mut sc));
+            ts::return_shared(treg);
+            ts::return_shared(cl);
+            ts::return_shared(council);
+        };
+        finish(sc, clk);
+    }
+
     #[test]
     fun grow_to_four_members_after_raising_threshold() {
         // k=2 of n=4 is not a strict majority, so the council must first

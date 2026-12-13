@@ -21,9 +21,11 @@ out = {}
 for l in sys.stdin:
     if not l.strip() or l.startswith("#"):
         continue
-    lab, url = l.split()[0], l.split()[3]
+    f = l.split()
+    lab, url = f[0], f[3]
+    csep = f"{f[5]}/{f[6]}" if len(f) >= 7 else "in-cse/in-name"   # own CSE-ID per node
     try:
-        r = requests.get(url + "/~/in-cse/in-name/" + dev + "/data?fu=1&ty=4", headers=H, timeout=4)
+        r = requests.get(url + "/~/" + csep + "/" + dev + "/data?fu=1&ty=4", headers=H, timeout=4)
         out[lab] = [u.rsplit("/", 1)[-1] for u in r.json().get("m2m:uril", [])] if r.ok else None
     except Exception:
         out[lab] = None

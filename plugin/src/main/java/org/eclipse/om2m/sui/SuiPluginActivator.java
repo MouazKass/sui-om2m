@@ -20,6 +20,7 @@ import org.apache.commons.logging.LogFactory;
 public final class SuiPluginActivator implements BundleActivator {
     private static final Log LOG = LogFactory.getLog(SuiPluginActivator.class);
     private FailoverManager failover;
+    private org.eclipse.om2m.sui.failover.StandbyGuard standby;
     private TrustScoringEngine trustEngine;
     private ServiceRegistration<InterworkingService> dasReg;
 
@@ -38,6 +39,23 @@ public final class SuiPluginActivator implements BundleActivator {
             LOG.info("[sui-debug] step 5: SuiDasService created");
             dasReg = ctx.registerService(InterworkingService.class, das, new Hashtable<>());
             LOG.info("[sui] DAS registered at APOC path: " + das.getAPOCPath());
+            if (cfg.standbyMode) {
+                // v11: warm-standby /in-cse. No failover and no trust engine here
+                // (the node's MN-CSE runs those: one heartbeat signer per node).
+                standby = new org.eclipse.om2m.sui.failover.StandbyGuard(cfg.nodeAddress, () -> {
+                    try {
+                        return new org.eclipse.om2m.sui.sdk.SuiObjectFetcher(cfg.graphqlUrl, 5000)
+                            .getMoveObjectJson(cfg.clusterId).path("current_parent").asText("");
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                });
+                das.setStandbyGuard(standby);
+                standby.start(cfg.standbyCheckPeriodMs);
+                LOG.info("[sui] Plugin ready in STANDBY mode (/in-cse serves only while this node is parent). nodeAddress="
+                         + cfg.nodeAddress);
+                return;
+            }
             LOG.info("[sui-debug] step 6: about to create FailoverManager");
             failover = new FailoverManager(cfg, cli);
             LOG.info("[sui-debug] step 7: FailoverManager created, about to call start()");
@@ -81,6 +99,7 @@ public final class SuiPluginActivator implements BundleActivator {
         LOG.info("[sui] Stopping Sui Access Control plugin");
         if (dasReg != null) dasReg.unregister();
         if (failover != null) failover.stop();
+        if (standby != null) standby.stop();
         if (trustEngine != null) trustEngine.stop();
     }
 }

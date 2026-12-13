@@ -6,8 +6,10 @@
 #   host      hostname on the LAN
 #   ip        LAN address (reachable from the laptop over the campus VPN)
 #   mac       eth0 MAC
-#   role      in-cse | mn-cse   (on-chain identity role; every node runs cseType=in-cse for failover)
-#   cse_id    the cse_id string registered on-chain (identity::register)
+#   role      in-cse | mn-cse   (on-chain identity role, and the node's OM2M cseType)
+#   cse_id    the cse_id string registered on-chain (identity::register), and the node's own
+#             OM2M CSE-ID (CSEBase name: -cse- -> -name-). Each node registers over Mcc at the
+#             current on-chain parent (plugin failover.MccRegistrar)
 #   das       yes = the DAS / GRANT node that owns the CapTokens (exactly one)
 #   status    pending  = listed, not yet onboarded (no key / not reachable)
 #             staged   = key generated on the Pi, address known, not yet registered on-chain

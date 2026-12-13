@@ -21,7 +21,7 @@ Where the data lives
   target = local: this node's own CSE (v1 behaviour).
 
 Resource layout (per device, on the target CSE)
-  <AE>        /in-cse/in-name/<device>   ri /in-cse/C<device> (stable: created
+  <AE>        /<cse-id>/<cse-name>/<device>   ri /<cse-id>/C<device> (stable: created
               with originator C<device>), acpi = [acp_sui_dac], daci = [sui-dac]
               -> an ordinary RETRIEVE of the AE by any originator the static ACP
               does not grant is decided ON-CHAIN by the Sui DAS through
@@ -308,25 +308,36 @@ def reading_key(msg):
 # ---------------------------------------------------------------------------
 # Cluster membership + liveness
 # ---------------------------------------------------------------------------
-class Member:
-    __slots__ = ("label", "host", "port", "cse_url", "addr", "alive")
+STANDBY_CSE = ("in-cse", "in-name")   # every node's warm-standby IN-CSE (v11)
 
-    def __init__(self, label, host, port, cse_url, addr):
+
+class Member:
+    __slots__ = ("label", "host", "port", "cse_url", "addr", "cse_id", "cse_name", "standby_url", "alive")
+
+    def __init__(self, label, host, port, cse_url, addr, cse_id="", cse_name="", standby_url=""):
         self.label, self.host, self.port = label, host, int(port)
         self.cse_url, self.addr, self.alive = cse_url.rstrip("/"), (addr or "").lower(), False
+        self.cse_id, self.cse_name = cse_id.strip("/"), cse_name.strip("/")
+        self.standby_url = (standby_url or "").rstrip("/")
 
 
 def parse_members(text):
-    """members_file: '<label> <host> <mqtt-port> <cse-url> [sui-address]' per line."""
+    """members_file: '<label> <host> <mqtt-port> <cse-url> [sui-address [cse-id cse-name
+    [standby-url]]]' per line. Every node has its own MN CSE-ID (2026-12); a line
+    without them falls back to [om2m] cse_id/cse_name. standby-url (v11) is the
+    node's warm-standby /in-cse: readings are copied there too, but it never
+    counts toward the ack quorum."""
     out = []
     for n, line in enumerate(text.splitlines(), 1):
         line = line.split("#", 1)[0].strip()
         if not line:
             continue
         f = line.split()
-        if len(f) < 4 or not LABEL_RE.match(f[0]) or not f[2].isdigit():
+        if len(f) < 4 or len(f) == 6 or len(f) > 8 or not LABEL_RE.match(f[0]) or not f[2].isdigit():
             raise ValueError(f"members line {n}: '{line}'")
-        out.append(Member(f[0], f[1], f[2], f[3], f[4] if len(f) > 4 else ""))
+        out.append(Member(f[0], f[1], f[2], f[3], f[4] if len(f) > 4 and f[4] != "-" else "",
+                          f[5] if len(f) > 6 else "", f[6] if len(f) > 6 else "",
+                          f[7] if len(f) > 7 else ""))
     return out
 
 
@@ -548,11 +559,12 @@ class Duplicate(Exception):
 
 
 class OneM2MClient:
-    def __init__(self, cfg, base):
+    def __init__(self, cfg, base, ids=None):
         o = cfg["om2m"]
         self.base = base.rstrip("/")
-        self.cse_id = o["cse_id"].strip("/")
-        self.cse_name = o["cse_name"].strip("/")
+        cid, cname = ids if ids else (o["cse_id"], o["cse_name"])
+        self.cse_id = cid.strip("/")
+        self.cse_name = cname.strip("/")
         self.origin = o["originator"]
         self.rvi = o["rvi"].strip()
         self.timeout = float(o["timeout_s"])
@@ -926,10 +938,26 @@ class Bridge:
                     log.warning("%s: CSE floor unavailable (%s); using the local floor", device, e)
         return self.replay.get(device)
 
+    def cse_ids(self, base):
+        """(cse_id, cse_name) of the CSE at `base`, from the members file: each node
+        has its own CSE-ID. The local base is this node's own member line."""
+        b = base.rstrip("/")
+        local = self.cfg["om2m"]["base_url"].rstrip("/")
+        for m in self.cluster.snapshot() if self.cluster else []:
+            if m.standby_url and m.standby_url == b:
+                return STANDBY_CSE
+            if not m.cse_id:
+                continue
+            if m.cse_url == b or (b == local and m.label == self.cluster.self_label):
+                return m.cse_id, m.cse_name
+        return None
+
     def cse(self, base):
-        if base not in self.clients:
-            self.clients[base] = OneM2MClient(self.cfg, base)
-        return self.clients[base]
+        ids = self.cse_ids(base)
+        c = self.clients.get(base)
+        if c is None or (ids and (c.cse_id, c.cse_name) != ids):
+            c = self.clients[base] = OneM2MClient(self.cfg, base, ids)
+        return c
 
     def device(self, name):
         if name not in self.devices:

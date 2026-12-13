@@ -31,9 +31,11 @@ Content is copied byte-for-byte (the same "con" the first bridge wrote,
 including the device signature), so all replicas hold identical records and
 any of them can be verified against the device's on-chain key.
 
-Protected reads on replicas: every CSE carries the same AE (ri /in-cse/C<dev>,
+Protected reads on replicas: every CSE carries the same AE (ri /<cse-id>/C<dev>,
 acpi acp_sui_dac, daci sui-dac), so a RETRIEVE on any replica is decided by the
-Sui DAS of that node, exactly as on the parent.
+Sui DAS of that node, exactly as on the parent. Each node has its own CSE-ID
+(members_file columns 6-7); the plugin maps /<cse-id>/C<dev> onto the
+cluster-wide on-chain key /in-cse/C<dev>.
 """
 import collections
 import concurrent.futures
@@ -60,6 +62,16 @@ DEFAULTS = {
     "backfill_interval_s": "5", "backfill_batch": "200",
     "reconcile_interval_s": "300", "reconcile_max_copies": "3000",
 }
+
+
+class StandbyTarget:
+    """A node's warm-standby /in-cse as a replication target (v11)."""
+    standby = True
+
+    def __init__(self, member):
+        self.label = member.label + "/in"
+        self.cse_url = member.standby_url
+        self.alive = member.alive
 
 
 def rn_key(rn):
@@ -111,6 +123,17 @@ class Replicator:
         pl = self._parent_label()
         return sorted(ms, key=lambda m: 0 if m.label == pl else 1)
 
+    def targets(self):
+        """ordered_members() plus every node's warm-standby /in-cse (v11). A
+        standby target carries the label '<node>/in' and never counts toward
+        the quorum; it is kept current so promotion needs no copy."""
+        out = []
+        for m in self.ordered_members():
+            out.append(m)
+            if getattr(m, "standby_url", ""):
+                out.append(StandbyTarget(m))
+        return out
+
     def _is_down(self, label, now):
         return self.down_until.get(label, 0.0) > now
 
@@ -160,11 +183,12 @@ class Replicator:
     def store(self, dev, record, rn):
         """Write to every member in parallel. -> (held_labels, failed_labels)."""
         now = time.time()
-        members = self.ordered_members()
+        members = self.targets()
         held, failed, futs = [], [], {}
         for m in members:
             if self._is_down(m.label, now):
-                failed.append(m.label)
+                if not getattr(m, "standby", False):
+                    failed.append(m.label)
                 self._queue_backlog(m.label, dev.name, rn, record)
                 self.bridge.stats["repl_skipped_down"] += 1
                 continue
@@ -176,7 +200,8 @@ class Replicator:
                 done.add(f)
                 try:
                     res = f.result()
-                    held.append(m.label)
+                    if not getattr(m, "standby", False):
+                        held.append(m.label)
                     self.bridge.stats["repl_" + res] += 1
                     self._mark(m.label, True, time.time())
                 except Exception as e:   # CseUnavailable, CseRejected, ...
@@ -188,7 +213,8 @@ class Replicator:
         return held, failed
 
     def _fail(self, m, device, rn, record, failed, err):
-        failed.append(m.label)
+        if not getattr(m, "standby", False):
+            failed.append(m.label)
         self.bridge.stats["repl_failed"] += 1
         self._mark(m.label, False, time.time())
         self._queue_backlog(m.label, device, rn, record)
@@ -226,7 +252,7 @@ class Replicator:
 
     def backfill_once(self):
         now = time.time()
-        for m in self.bridge.cluster.snapshot():
+        for m in self.targets():
             if self._is_down(m.label, now):
                 continue
             with self.lock:
@@ -266,7 +292,7 @@ class Replicator:
     def reconcile_once(self):
         b = self.bridge
         now = time.time()
-        live = [m for m in b.cluster.snapshot() if m.alive and not self._is_down(m.label, now)]
+        live = [m for m in self.targets() if m.alive and not self._is_down(m.label, now)]
         if len(live) < 2:
             return 0
         devices = set()

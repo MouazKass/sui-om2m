@@ -67,6 +67,19 @@ inv_load() {
   _inv_write_ssh_config
 }
 
+# CSEBase name and cseType of a node, derived from its cse_id and role:
+# in-cse -> in-name, mn-cse-3 -> mn-name-3; role in-cse -> 1 (IN-CSE), mn-cse -> 2 (MN-CSE).
+# Each node runs its own CSE-ID so it can register over Mcc at the current parent
+# (plugin failover.MccRegistrar).
+inv_cse_name() { local c=${INV_CSEID[$1]}; echo "${c/-cse/-name}"; }
+inv_cst() { [ "${INV_ROLE[$1]}" = in-cse ] && echo 1 || echo 2; }
+
+# v11 (warm-standby IN-CSE): /in-cse belongs to whichever node is parent, so
+# every node's own CSE is an MN-CSE. rpi1's on-chain cse_id stays "in-cse";
+# its MN-CSE is mn-cse-0. Every node also runs a standby /in-cse (port 8283).
+inv_mn_cse_id() { local c=${INV_CSEID[$1]}; [ "$c" = in-cse ] && echo mn-cse-0 || echo "$c"; }
+inv_mn_cse_name() { local c; c=$(inv_mn_cse_id "$1"); echo "${c/-cse/-name}"; }
+
 _inv_write_ssh_config() {
   local n tmp; tmp="$INV_SSH_CONFIG.$$"
   {

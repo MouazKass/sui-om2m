@@ -36,7 +36,7 @@ set -euo pipefail
 # and their bodies do not know later rules: e.g. v9's policy::set_policy would
 # put a v10 device-bound resource's policy back into the plain table, where
 # the v8/v9 `evaluate` can grant it without the device check.
-CALL_PKG="${PKG_V10:-$PKG_V9}"
+CALL_PKG="${PKG_V11:-${PKG_V10:-$PKG_V9}}"   # always the newest package (old set_policy would reopen bypasses)
 CMD="${1:-status}"; shift || true
 GAS=30000000
 CLOCK=0x6
@@ -51,7 +51,7 @@ act_id() {
     id-register) echo 20;; id-deregister) echo 21;;
     policy-set) echo 30;; policy-remove) echo 31;; policy-add-blackout) echo 32;; policy-clear-blackouts) echo 33;;
     policy-bind-device) echo 34;; policy-unbind-device) echo 35;; policy-add-reader) echo 36;; policy-remove-reader) echo 37;;
-    token-mint) echo 40;; cluster-set-gate) echo 50;;
+    token-mint) echo 40;; cluster-set-gate) echo 50;; cluster-set-early-claim) echo 51;;
     [0-9]*) echo "$1";;
     *) die "unknown action '$1'";;
   esac
@@ -174,6 +174,7 @@ case "$CMD" in
       30|31|32|33|34|35|36|37) submit "$n" execute_policy "$COUNCIL" "$pid" "${POLICY_REG:?POLICY_REG missing from deployment.env}" "$TRUST_REG" "$CLOCK";;
       40)      submit "$n" execute_mint     "$COUNCIL" "$pid" "$TRUST_REG" "$CLOCK";;
       50)      submit "$n" execute_cluster  "$COUNCIL" "$pid" "$CLUSTER" "$TRUST_REG" "$CLOCK";;
+      51)      submit "$n" execute_cluster_early_claim "$COUNCIL" "$pid" "$CLUSTER" "$TRUST_REG" "$CLOCK";;   # v11
       *) die "unknown action $act in proposal $pid";;
     esac
     ;;

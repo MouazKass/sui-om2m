@@ -52,6 +52,13 @@ public final class FailoverManager implements MqttCallback {
     private static final Log LOG = LogFactory.getLog(FailoverManager.class);
 
     private static final String HEARTBEAT_TOPIC_PREFIX = "om2m/failover/heartbeat/";
+    /**
+     * v11: a new parent announces itself here (a signed beat) right after its
+     * claim lands, so followers re-read the chain at once instead of at the
+     * next 15 s sync. The chain read is the authority; the signature only
+     * keeps strangers from making every node re-read.
+     */
+    static final String PARENT_TOPIC_PREFIX = "om2m/failover/parent/";
 
     private final SuiConfig cfg;
     private volatile org.eclipse.om2m.sui.sdk.NativePtbBuilder nativePtb;
@@ -85,9 +92,78 @@ public final class FailoverManager implements MqttCallback {
     private volatile long lastGasFailureMs = 0L;
     private volatile String lastGasFailureDetail = null;
 
+    // Mcc registration that follows the chain's parent (null when sui.mcc.enabled=false).
+    private final MccRegistrar mcc;
+    // v11: quorum early claim (null when failover.early.claim.enabled=false or no key).
+    private volatile EarlyClaimCoordinator early;
+    private final java.util.concurrent.ExecutorService mccExec =
+        Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "sui-mcc");
+            t.setDaemon(true);
+            return t;
+        });
+    private final java.util.concurrent.atomic.AtomicBoolean mccQueued =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+
     public FailoverManager(SuiConfig cfg, SuiCli cli) {
         this.cfg = cfg;
         this.cli = cli;
+        this.mcc = buildRegistrar(cfg);
+    }
+
+    /** The Mcc registrar from sui.mcc.* (null if disabled or misconfigured). */
+    static MccRegistrar buildRegistrar(SuiConfig cfg) {
+        if (!cfg.mccEnabled) return null;
+        try {
+            java.util.Map<String, MccRegistrar.Cse> peers = new java.util.LinkedHashMap<>();
+            for (java.util.Map.Entry<String, String> e : cfg.mccPeers.entrySet()) {
+                peers.put(e.getKey(), MccRegistrar.Cse.parse(e.getValue()));
+            }
+            MccRegistrar.Cse self = null;
+            if (cfg.mccRegisterWhenParent) {
+                // v11: the peers are the nodes' standby /in-cse; this node is its own MN-CSE.
+                self = new MccRegistrar.Cse(cfg.cseId, cfg.cseName, cfg.cseType,
+                        cfg.csePoa.isEmpty() ? cfg.localCseBase : cfg.csePoa);
+            }
+            if (self == null) self = peers.get(cfg.nodeAddress);
+            if (self == null) {
+                for (java.util.Map.Entry<String, MccRegistrar.Cse> e : peers.entrySet()) {
+                    if (e.getKey().equalsIgnoreCase(cfg.nodeAddress)) self = e.getValue();
+                }
+            }
+            if (self == null) {
+                self = new MccRegistrar.Cse(cfg.cseId, cfg.cseName, cfg.cseType,
+                        cfg.parentPoa.isEmpty() ? cfg.localCseBase : cfg.parentPoa);
+            }
+            if (!self.id.equals(cfg.cseId)) {
+                LOG.warn("[mcc] sui.cse.id=" + cfg.cseId + " but this node's peer entry says /" + self.id
+                         + "; Mcc registration disabled until the config agrees");
+                return null;
+            }
+            LOG.info("[mcc] enabled: self " + self + ", " + peers.size() + " peers");
+            return new MccRegistrar(self, cfg.localCseBase, cfg.mccOrigin, cfg.mccSpId, peers,
+                    MccRegistrar.urlConnection(cfg.mccOrigin), cfg.mccVerifyPeriodMs)
+                    .registerWhenParent(cfg.mccRegisterWhenParent);
+        } catch (RuntimeException e) {
+            LOG.warn("[mcc] bad sui.mcc.* config, registration disabled: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** Queue one reconcile of the Mcc link with the parent the chain names now. */
+    private void reconcileMcc() {
+        if (mcc == null) return;
+        if (!mccQueued.compareAndSet(false, true)) return;
+        mccExec.submit(() -> {
+            mccQueued.set(false);
+            // v11: with a standby /in-cse on every node the peer list holds the
+            // exact address of each one, so registration does not wait for the
+            // new parent to publish its PoA on chain (seen live: +16 s).
+            mcc.reconcile(currentParentAddr.get(), cfg.nodeAddress,
+                    cfg.mccRegisterWhenParent || cfg.nodeAddress.equalsIgnoreCase(currentParentAddr.get())
+                        ? null : lastFollowedPoa,
+                    System.currentTimeMillis());
+        });
     }
 
     /** Start everything: MQTT, watchdog, heartbeat (if parent), lease anchor (if parent). */
@@ -99,6 +175,7 @@ public final class FailoverManager implements MqttCallback {
 
         // Initialise current_parent from on-chain state.
         refreshCurrentParent();
+        early = buildEarlyClaim();
         connectMqtt();
         watchdogTask = scheduler.scheduleAtFixedRate(
             this::watchdogTick,
@@ -141,6 +218,7 @@ public final class FailoverManager implements MqttCallback {
         if (parentSelfCheckTask != null) parentSelfCheckTask.cancel(false);
         if (chainSyncTask != null) chainSyncTask.cancel(false);
         scheduler.shutdownNow();
+        mccExec.shutdownNow();
         if (mqtt != null) {
             try { mqtt.disconnect(); } catch (MqttException ignored) {}
         }
@@ -160,6 +238,11 @@ public final class FailoverManager implements MqttCallback {
             // Per-origin topics (see TrustGossip): subscribe to every node's
             // subtree, publish only on our own, so the mesh never re-forwards.
             mqtt.subscribe(HEARTBEAT_TOPIC_PREFIX + cfg.clusterId + "/+");
+            mqtt.subscribe(PARENT_TOPIC_PREFIX + cfg.clusterId + "/+");
+            if (early != null) {
+                mqtt.subscribe(EarlyClaimCoordinator.REQ_TOPIC + cfg.clusterId + "/+");
+                mqtt.subscribe(EarlyClaimCoordinator.ATT_TOPIC + cfg.clusterId + "/+");
+            }
             LOG.info("MQTT connected to " + cfg.mqttBrokerUrl);
         } catch (MqttException e) {
             LOG.error("Failed to connect to MQTT broker", e);
@@ -191,11 +274,45 @@ public final class FailoverManager implements MqttCallback {
      */
     @Override
     public void messageArrived(String topic, MqttMessage message) {
+        if (topic != null && topic.startsWith(PARENT_TOPIC_PREFIX)) {
+            SignedBeacon.Verified nv = SignedBeacon.verify(
+                new String(message.getPayload(), java.nio.charset.StandardCharsets.UTF_8));
+            if (nv != null && !nv.sender.equalsIgnoreCase(currentParentAddr.get())
+                    && Math.abs(System.currentTimeMillis() - nv.tsMs) <= cfg.heartbeatTimeoutMs) {
+                LOG.info("New-parent nudge from " + nv.sender + ": re-reading the chain now");
+                // The GraphQL indexer can lag the claim by seconds: re-read every
+                // 500 ms for up to 10 s until the chain shows the new parent.
+                final String claimed = nv.sender;
+                EarlyClaimCoordinator ecn = early;
+                if (ecn != null) ecn.standDown(System.currentTimeMillis(), 30_000L);
+                scheduler.submit(() -> {
+                    for (int i = 0; i < 20 && !claimed.equalsIgnoreCase(currentParentAddr.get()); i++) {
+                        refreshCurrentParent();
+                        if (claimed.equalsIgnoreCase(currentParentAddr.get())) break;
+                        try { Thread.sleep(500); } catch (InterruptedException ie) { return; }
+                    }
+                });
+            }
+            return;
+        }
+        EarlyClaimCoordinator ec = early;
+        if (ec != null && topic != null) {
+            String body = new String(message.getPayload(), java.nio.charset.StandardCharsets.UTF_8);
+            if (topic.startsWith(EarlyClaimCoordinator.REQ_TOPIC)) {
+                scheduler.submit(() -> ec.onRequest(body, System.currentTimeMillis()));
+                return;
+            }
+            if (topic.startsWith(EarlyClaimCoordinator.ATT_TOPIC)) {
+                ec.onAttestation(body, System.currentTimeMillis());
+                return;
+            }
+        }
         // Only signed beats, bound to the key of the address they name, count
         // for anything (see SignedBeacon). Unsigned or forged beats are dropped.
         SignedBeacon.Verified v = SignedBeacon.verify(
             new String(message.getPayload(), java.nio.charset.StandardCharsets.UTF_8));
-        if (v == null) return;
+        diagMsgs.incrementAndGet();
+        if (v == null) { diagUnverified.incrementAndGet(); return; }
         String senderAddr = v.sender;
         long localNow = System.currentTimeMillis();
 
@@ -204,7 +321,12 @@ public final class FailoverManager implements MqttCallback {
         // parent looking alive.
         if (countsForLiveness(v, currentParentAddr.get(), localNow, cfg.heartbeatTimeoutMs)) {
             lastHeartbeatMs.set(localNow);
+            diagParentBeats.incrementAndGet();
+        } else if (v.sender.equalsIgnoreCase(currentParentAddr.get())) {
+            diagParentStale.incrementAndGet();
+            diagLastSkew = localNow - v.tsMs;
         }
+        if (ec != null && Math.abs(localNow - v.tsMs) <= cfg.heartbeatTimeoutMs) ec.onBeat(senderAddr, localNow);
 
         // B9: trust telemetry from every middleware node, parent or not.
         try {
@@ -493,9 +615,24 @@ public final class FailoverManager implements MqttCallback {
     }
 
     // === Watchdog ===
+    // Diagnostics: what the MQTT side delivers, logged once a minute.
+    private final AtomicLong diagMsgs = new AtomicLong(), diagUnverified = new AtomicLong(),
+        diagParentBeats = new AtomicLong(), diagParentStale = new AtomicLong();
+    private volatile long diagLastSkew, diagLastLogMs;
+
     private void watchdogTick() {
         long now = System.currentTimeMillis();
         long elapsed = now - lastHeartbeatMs.get();
+        if (now - diagLastLogMs >= 60_000L) {
+            diagLastLogMs = now;
+            LOG.info("[failover] last 60 s: " + diagMsgs.getAndSet(0) + " beat messages, "
+                     + diagUnverified.getAndSet(0) + " unverified, " + diagParentBeats.getAndSet(0)
+                     + " from the parent counted, " + diagParentStale.getAndSet(0) + " from the parent rejected (skew "
+                     + diagLastSkew + " ms); parent silent " + elapsed + " ms; parent=" + currentParentAddr.get());
+        }
+        // v11: the quorum early claim works below the lease, from suspectAfterMs.
+        EarlyClaimCoordinator ec = early;
+        if (ec != null && !cfg.nodeAddress.equalsIgnoreCase(currentParentAddr.get())) ec.tick(now, elapsed);
         if (elapsed < cfg.heartbeatTimeoutMs) return;
 
         // We're a child node and the parent has gone quiet. Try to take
@@ -606,12 +743,9 @@ public final class FailoverManager implements MqttCallback {
                     // PoA publication now happens in startParentDuties ->
                     // anchorLease -> publishPoaIfNeeded, which covers the claim
                     // path AND a node that is already parent at startup.
-                    String poa = cfg.parentPoa;
-                    if (poa != null && !poa.isEmpty()) {
-                        // Trigger role-switch to IN-CSE
-                        invokeRoleSwitch("in", null);
-                    }
                     startParentDuties();
+                    announceNewParent();
+                    reconcileMcc();   // drop our own upward registration
                 } else if (isGasExhaustion(r.error)) {
                     // FM5: funding failure, not an ordinary rejection. Surface it.
                     surfaceGasExhaustion(r.error);
@@ -666,6 +800,7 @@ public final class FailoverManager implements MqttCallback {
                 } else if (!changed && !parent.equalsIgnoreCase(cfg.nodeAddress)) {
                     followParentPoa();
                 }
+                reconcileMcc();
             } else {
                 LOG.info("Cluster has no current parent yet");
             }
@@ -718,9 +853,8 @@ public final class FailoverManager implements MqttCallback {
                     java.nio.file.Files.write(target,
                         poa.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                     LOG.info("PoA written to " + path);
-                    // Trigger role-switch to MN-CSE
-                    invokeRoleSwitch("mn", poa);
                 }
+                reconcileMcc();   // register at the new parent over Mcc
             } catch (Exception e) {
                 LOG.warn("onParentChanged failed: " + e.getMessage());
             }
@@ -747,43 +881,148 @@ public final class FailoverManager implements MqttCallback {
             writeLocalPoa(poa);
             LOG.info("Parent PoA changed on-chain: " + lastFollowedPoa + " -> " + poa + " (written to " + cfg.poaFilePath + ")");
             lastFollowedPoa = poa;
-            invokeRoleSwitch("mn", poa);
+            reconcileMcc();
         } catch (Throwable t) {
             LOG.warn("PoA follow read failed (retry next sync): " + t);
+        }
+    }
+
+    // === v11: quorum early claim =========================================
+
+    /** Publish the signed new-parent nudge (best effort). */
+    private void announceNewParent() {
+        try {
+            SignedBeacon b = beacon();
+            if (b == null || mqtt == null || !mqtt.isConnected()) return;
+            mqtt.publish(PARENT_TOPIC_PREFIX + cfg.clusterId + "/" + cfg.nodeAddress,
+                b.beat(0, System.currentTimeMillis()).getBytes(java.nio.charset.StandardCharsets.UTF_8), 1, false);
+        } catch (Exception e) {
+            LOG.warn("New-parent nudge failed: " + e.getMessage());
+        }
+    }
+
+    private EarlyClaimCoordinator buildEarlyClaim() {
+        if (!cfg.earlyClaimEnabled) return null;
+        EarlyClaim.Signer me = EarlyClaim.Signer.fromKeystore(cfg.keystorePath, cfg.nodeAddress);
+        if (me == null) {
+            LOG.warn("[early-claim] no Ed25519 key for " + cfg.nodeAddress + " in the keystore: early claim off");
+            return null;
+        }
+        EarlyClaimCoordinator.Settings s = new EarlyClaimCoordinator.Settings();
+        s.suspectAfterMs = cfg.suspectAfterMs;
+        s.quorum = cfg.earlyQuorum;
+        s.maxAgeMs = cfg.earlyMaxAgeMs;
+        s.canClaim = cfg.canClaim;
+        s.claimants = cfg.claimants;
+        // A candidate's turn: long enough to collect and land a claim (~6 s live),
+        // so the next node in line does not claim in parallel.
+        s.turnMs = Math.max(10_000L, cfg.suspectAfterMs + 7_000L);
+        LOG.info("[early-claim] enabled: quorum " + s.quorum + ", suspect after " + s.suspectAfterMs
+                 + " ms, " + s.claimants.size() + " claimants, this node " + (s.canClaim ? "may" : "may NOT") + " claim");
+        return new EarlyClaimCoordinator(new EarlyHost(), s, me, cfg.clusterId);
+    }
+
+    /** The node side of the early claim: chain reads, probes, MQTT, transactions. */
+    private final class EarlyHost implements EarlyClaimCoordinator.Host {
+        @Override public String self() { return cfg.nodeAddress; }
+        @Override public String chainParent() { return currentParentAddr.get(); }
+
+        @Override public EarlyClaim.View readView() {
+            try {
+                com.fasterxml.jackson.databind.JsonNode c =
+                    new org.eclipse.om2m.sui.sdk.SuiObjectFetcher(cfg.graphqlUrl, 5000).getMoveObjectJson(cfg.clusterId);
+                return new EarlyClaim.View(cfg.clusterId, Long.parseLong(c.path("epoch").asText()),
+                        c.path("current_parent").asText(), Long.parseLong(c.path("lease_expires_ms").asText()));
+            } catch (Throwable t) {
+                LOG.warn("[early-claim] chain read failed: " + t);
+                return null;
+            }
+        }
+
+        @Override public boolean parentAnswers(String parent) {
+            String host = parentHost(parent);
+            if (host == null) return false;
+            return tcpOpen(host, 1883, 400) || httpAnswers("http://" + host + ":8282/", 400);
+        }
+
+        @Override public void publish(String topic, String payload) {
+            try {
+                if (mqtt != null && mqtt.isConnected()) mqtt.publish(topic, payload.getBytes(java.nio.charset.StandardCharsets.UTF_8), 1, false);
+            } catch (Exception e) {
+                LOG.warn("[early-claim] publish failed: " + e.getMessage());
+            }
+        }
+
+        @Override public boolean submit(java.util.List<EarlyClaim.Attestation> q) {
+            if (!claimInFlight.compareAndSet(false, true)) return false;
+            try {
+                java.util.List<byte[]> pks = new java.util.ArrayList<>(), sigs = new java.util.ArrayList<>();
+                java.util.List<Long> ats = new java.util.ArrayList<>();
+                for (EarlyClaim.Attestation a : q) { pks.add(a.pk); sigs.add(a.sig); ats.add(a.signedAtMs); }
+                org.eclipse.om2m.sui.sdk.NativePtbBuilder.Result r =
+                    nativePtb().claimParentQuorum(cfg.nodeAddress, cfg.clusterId, pks, sigs, ats);
+                if (r.granted) {
+                    LOG.info("EARLY CLAIM ACCEPTED (quorum " + q.size() + ") - we are now parent of cluster "
+                             + cfg.clusterId + " digest=" + r.digest + " (" + r.elapsedMs + " ms)");
+                    claimFailures = 0;
+                    currentParentAddr.set(cfg.nodeAddress);
+                    startParentDuties();
+                    announceNewParent();
+                    reconcileMcc();
+                    return true;
+                }
+                if (isGasExhaustion(r.error)) surfaceGasExhaustion(r.error);
+                LOG.info("Early claim rejected on-chain: " + r.error + " (digest=" + r.digest + ")");
+                refreshCurrentParent();
+                return false;
+            } catch (Throwable t) {
+                LOG.warn("Early claim submission failed: " + t);
+                return false;
+            } finally {
+                claimInFlight.set(false);
+            }
+        }
+
+        @Override public void renewLeaseNow() { scheduler.submit(FailoverManager.this::anchorLease); }
+    }
+
+    /** The parent's host (IP) from the Mcc peer list (cseId|name|cst|http://ip:port/). */
+    private String parentHost(String parent) {
+        for (java.util.Map.Entry<String, String> e : cfg.mccPeers.entrySet()) {
+            if (!e.getKey().equalsIgnoreCase(parent)) continue;
+            try {
+                return new java.net.URL(MccRegistrar.Cse.parse(e.getValue()).poa).getHost();
+            } catch (Exception ex) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    static boolean tcpOpen(String host, int port, int timeoutMs) {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress(host, port), timeoutMs);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static boolean httpAnswers(String url, int timeoutMs) {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(timeoutMs);
+            c.setReadTimeout(timeoutMs);
+            int code = c.getResponseCode();   // any HTTP answer means the node is up
+            c.disconnect();
+            return code > 0;
+        } catch (Exception e) {
+            return false;
         }
     }
 
     /** Pure: persist a newly read PoA only if it is non-empty and differs. */
     static boolean poaNeedsUpdate(String chainPoa, String lastWritten) {
         return chainPoa != null && !chainPoa.isEmpty() && !chainPoa.equals(lastWritten);
-    }
-
-    /** Invoke /root/role-switch.sh role POA. Async via Runtime.exec. */
-    private void invokeRoleSwitch(String role, String poa) {
-        if (!cfg.roleSwitchEnabled) {
-            LOG.info("[role-switch] disabled in config; skipping (role=" + role + ")");
-            return;
-        }
-        try {
-            String[] cmd = (poa == null)
-                ? new String[]{"/root/role-switch.sh", role}
-                : new String[]{"/root/role-switch.sh", role, poa};
-            LOG.info("[role-switch] invoking: " + String.join(" ", cmd));
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            pb.redirectErrorStream(true);
-            Process p = pb.start();
-            // Don't block — log output asynchronously
-            new Thread(() -> {
-                try (java.io.BufferedReader r = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(p.getInputStream()))) {
-                    String line;
-                    while ((line = r.readLine()) != null) {
-                        LOG.info("[role-switch] " + line);
-                    }
-                } catch (Exception ignored) {}
-            }, "role-switch-out").start();
-        } catch (Exception e) {
-            LOG.warn("[role-switch] invocation failed: " + e.getMessage());
-        }
     }
 }

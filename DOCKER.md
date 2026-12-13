@@ -1,6 +1,42 @@
 # Docker Images
 
-## CURRENT (v9 on 5 nodes, 2026-11-10) — read this first; older sections below are history
+## CURRENT: own CSE-ID per node, Mcc registration to the parent (2026-12-09)
+
+Every node now runs its own CSE-ID, the `cse_id` column of `deploy/inventory.tsv`:
+
+| Node | CSE-ID | CSEBase name | cseType |
+|---|---|---|---|
+| rpi1 | `in-cse` | `in-name` | `in-cse` (cst 1) |
+| rpi2 | `mn-cse-1` | `mn-name-1` | `mn-cse` (cst 2) |
+| rpi3 | `mn-cse-2` | `mn-name-2` | `mn-cse` (cst 2) |
+| rpi4 | `mn-cse-3` | `mn-name-3` | `mn-cse` (cst 2) |
+| rpi5 | `mn-cse-4` | `mn-name-4` | `mn-cse` (cst 2) |
+
+`04_cutover.sh prepare` writes these into each `:rpiN-v8` image's config.ini, together with
+`cseBaseAddress` = the node's own IP (it was rpi1's on every node) and
+`org.eclipse.om2m.cseAuthentication=false`. That last setting turns off OM2M's own upward
+registration: `CSEInitializer` registers only when the CSEBase is missing from the database,
+which never happens with the durable DB, and only at the registrar fixed in config.ini.
+Registration is done instead by the plugin (`failover.MccRegistrar`): while another node is the
+on-chain parent, a node CREATEs its `<remoteCSE>` at the parent and the matching local
+`<remoteCSE>` for the parent, and moves both when the parent changes. Nothing restarts on a
+parent change. With OM2M's registration off, `cseType=mn-cse` does not bring back the FM4
+5103 loop.
+
+- **Resource DB per CSE-ID.** `in-cse` keeps `~/sui-runtime-config/om2m-db`; a node with its own
+  ID uses `om2m-db-<cse-id>`. `deploy_node` reads the ID from the image, so a rollback image
+  picks its old DB.
+- **Rollback point.** The first `prepare` with this change tagged the previous image
+  `:rpiN-v8-premcc` and saved config and host scripts in `~/sui-runtime-config/premcc-backup/`.
+  `04_cutover.sh rollback-mcc` restores both and redeploys.
+- **On-chain keys did not change.** The policy, device binding and token index stay keyed by
+  `/in-cse/...`; the plugin maps the node's own ids onto them (`/mn-cse-2/Csui-dac-ae` →
+  `/in-cse/Csui-dac-ae`).
+- The image-swap role switch (`scripts/role-switch*.sh`, `sui.role.switch.enabled`) is removed.
+
+The rest of the v9 layout below still holds.
+
+## v9 on 5 nodes (2026-11-10)
 
 Five nodes, all from `deploy/inventory.tsv`: rpi1–3 (Debian trixie) and rpi4/rpi5
 (Debian bookworm, added 2026-11-10, reached through rpi1 as an SSH jump host). The

@@ -87,6 +87,31 @@ rpi2 10.25.96.201 1883 http://10.25.96.201:8282/
     def test_bad_line_rejected(self):
         with self.assertRaises(ValueError):
             b.parse_members("RPI1 10.25.96.200 1883 http://x")
+        with self.assertRaises(ValueError):   # a CSE-ID without its CSEBase name
+            b.parse_members("rpi2 10.25.96.201 1883 http://x 0xab mn-cse-1")
+
+    def test_own_cse_id_per_member(self):
+        ms = b.parse_members("rpi1 10.25.96.200 1883 http://10.25.96.200:8282 0xAB in-cse in-name\n"
+                             "rpi2 10.25.96.201 1883 http://10.25.96.201:8282 - mn-cse-1 mn-name-1\n")
+        self.assertEqual((ms[0].cse_id, ms[0].cse_name), ("in-cse", "in-name"))
+        self.assertEqual((ms[1].addr, ms[1].cse_id, ms[1].cse_name), ("", "mn-cse-1", "mn-name-1"))
+
+    def test_bridge_addresses_each_cse_by_its_own_id(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as f:
+            f.write("rpi1 10.25.96.200 1883 http://10.25.96.200:8282 0xab in-cse in-name\n"
+                    "rpi2 10.25.96.201 1883 http://10.25.96.201:8282 0xcd mn-cse-1 mn-name-1\n")
+        cfg = b.load_config(None)
+        cfg["cluster"]["members_file"] = f.name
+        cfg["cluster"]["self"] = "rpi2"
+        br = b.Bridge.__new__(b.Bridge)
+        br.cfg, br.cluster, br.clients = cfg, b.Cluster(cfg), {}
+        remote = br.cse("http://10.25.96.201:8282/")
+        self.assertEqual(remote.hier("Cdev"), "http://10.25.96.201:8282/~/mn-cse-1/mn-name-1/Cdev")
+        local = br.cse("http://127.0.0.1:8282")       # this node = rpi2
+        self.assertEqual(local.cse_root(), "http://127.0.0.1:8282/~/mn-cse-1")
+        self.assertEqual(br.cse("http://10.25.96.200:8282").cse_root(), "http://10.25.96.200:8282/~/in-cse")
+        self.assertEqual(br.cse("http://10.9.9.9:8282").cse_root(), "http://10.9.9.9:8282/~/in-cse")  # unknown: config default
+        os.unlink(f.name)
 
     def test_file_reload_on_change(self):
         with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as f:

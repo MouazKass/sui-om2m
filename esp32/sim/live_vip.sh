@@ -143,7 +143,7 @@ echo "    $TAKEN"
 declare -A SEEN=()
 TOTAL=0
 for n in "${NODES[@]}"; do
-  list=$(on "$n" "curl -s -H 'X-M2M-Origin: admin:admin' -H 'Accept: application/json' 'http://127.0.0.1:8282/~/in-cse/in-name/$DEV/data?fu=1&ty=4'" \
+  list=$(on "$n" "curl -s -H 'X-M2M-Origin: admin:admin' -H 'Accept: application/json' 'http://127.0.0.1:8282/~/${INV_CSEID[$n]}/$(inv_cse_name "$n")/$DEV/data?fu=1&ty=4'" \
          | grep -oE "e$EPOCH-s[0-9]+" | sort -u)
   c=$(grep -c . <<<"$list"); [ -z "$list" ] && c=0
   echo "    stored on $n's CSE: $c reading(s) of epoch $EPOCH"

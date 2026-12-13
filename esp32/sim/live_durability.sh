@@ -43,11 +43,13 @@ counts|verify)
 import json, sys, requests
 cmd, dev, mem, fb = sys.argv[1:5]
 H = {"X-M2M-Origin": "admin:admin", "Accept": "application/json"}
-nodes = [(l.split()[0], l.split()[3]) for l in open(mem) if l.strip() and not l.startswith("#")]
+# each node has its own CSE-ID (members.conf columns 6-7; in-cse/in-name before 2026-12)
+nodes = [(f[0], f[3], f"{f[5]}/{f[6]}" if len(f) >= 7 else "in-cse/in-name")
+         for f in (l.split() for l in open(mem) if l.strip() and not l.startswith("#"))]
 have = {}
-for label, url in nodes:
+for label, url, csep in nodes:
     try:
-        r = requests.get(f"{url}/~/in-cse/in-name/{dev}/data?fu=1&ty=4", headers=H, timeout=10)
+        r = requests.get(f"{url}/~/{csep}/{dev}/data?fu=1&ty=4", headers=H, timeout=10)
         have[label] = [u.rsplit("/", 1)[-1] for u in r.json().get("m2m:uril", [])] if r.ok else None
     except Exception as e:
         have[label] = None

@@ -19,7 +19,7 @@
 # --no-execute stops after 3; the signatures are kept in $V9_DIR/upgrade.sigs.
 #
 # Passed through to 02_upgrade.sh: UPGRADE_LABEL PKG_DIR UPGRADE_CAP_ID SKIP_PKG_CHECK
-# GAS_BUDGET CONFIRM V9_DIR (a Git Bash path; translated for WSL).
+# GAS_BUDGET GAS_SPONSOR CONFIRM V9_DIR (a Git Bash path; translated for WSL).
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 die() { echo "FATAL: $*" >&2; exit 1; }
@@ -43,7 +43,7 @@ read -r -a LABELS <<<"$MS_LABELS"; read -r -a PKS <<<"$MS_PKS"
 # Run 02_upgrade.sh (or any command) in WSL with the pass-through env.
 in_wsl() {
   local envs="V9_DIR=$(printf %q "$(wslp "$V9_DIR")")" v
-  for v in UPGRADE_LABEL PKG_DIR UPGRADE_CAP_ID SKIP_PKG_CHECK GAS_BUDGET CONFIRM; do
+  for v in UPGRADE_LABEL PKG_DIR UPGRADE_CAP_ID SKIP_PKG_CHECK GAS_BUDGET GAS_SPONSOR GAS_COINS SPONSOR_SIG CONFIRM; do
     if [ -n "${!v:-}" ]; then
       local val="${!v}"; [ "$v" = PKG_DIR ] && val=$(wslp "$val")
       envs+=" $v=$(printf %q "$val")"
@@ -61,6 +61,14 @@ for s in "$@"; do
   IDX[$s]=$i
 done
 [ $# -ge "$MS_THRESHOLD" ] || die "need at least $MS_THRESHOLD signers, got $#"
+
+# GAS_SPONSOR_NODE=<node> (v11): that node's wallet pays the gas (sponsored tx)
+# and signs the same bytes on the node itself, right before execute.
+. "$REPO/scripts/lib/inventory.sh"; inv_load
+if [ -n "${GAS_SPONSOR_NODE:-}" ]; then
+  inv_require "$GAS_SPONSOR_NODE"; GAS_SPONSOR=${INV_ADDR[$GAS_SPONSOR_NODE]}
+  echo "gas sponsor: $GAS_SPONSOR_NODE ($GAS_SPONSOR)"
+fi
 
 say "1. build the unsigned upgrade (multisig $UPGRADE_MULTISIG)"
 in_wsl "bash scripts/v9/02_upgrade.sh build"
@@ -95,6 +103,14 @@ in_wsl "bash scripts/v9/02_upgrade.sh combine ${SIGS[*]}"
 
 if [ "$EXECUTE" = no ]; then
   echo; echo "--no-execute: combined signature in $V9_DIR/upgrade.multisig; run 02_upgrade.sh execute in WSL"; exit 0
+fi
+if [ -n "${GAS_SPONSOR_NODE:-}" ]; then
+  say "3b. gas sponsor $GAS_SPONSOR_NODE signs the same bytes on the node"
+  SPONSOR_SIG=$(printf '%s\n' "$TX" | ssh -F "$INV_SSH_CONFIG" -o BatchMode=yes "user@${INV_IP[$GAS_SPONSOR_NODE]}" \
+      "docker exec -i om2m-active sh -c 'read -r TX; sui keytool --json sign --address $GAS_SPONSOR --data \"\$TX\"'" \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["suiSignature"])')
+  [ -n "$SPONSOR_SIG" ] || die "gas sponsor did not sign"
+  echo "  sponsor signed"
 fi
 say "4. execute"
 [ -n "${CONFIRM:-}" ] || die "set CONFIRM='upgrade <cap> to <label>' (WSL has no terminal to type it into from here)"

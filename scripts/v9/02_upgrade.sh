@@ -56,7 +56,9 @@ stage() {
   cp -r "$SRC/." "$BUILD/"
   rm -rf "$BUILD/build"
   cd "$BUILD"
-  "$SUI" move test 2>&1 | tail -1 | grep -q "Test result: OK" || die "move tests failing on $("$SUI" --version)"
+  # Capture first: with pipefail, grep -q closing the pipe early fails the pipeline.
+  local out; out=$("$SUI" move test 2>&1) || true
+  printf '%s\n' "$out" | grep -q "Test result: OK" || die "move tests failing on $("$SUI" --version)"
 }
 
 upgrade_owner() { object_owner "$CAP"; }
@@ -113,7 +115,14 @@ PY
     [ "$(upgrade_owner)" = "AddressOwner:$UPGRADE_MULTISIG" ] || die "UpgradeCap is not owned by the multisig yet; run 01_transfer_upgradecap.sh --execute"
     stage
     say "serialize unsigned upgrade tx (sender $UPGRADE_MULTISIG)"
-    "$SUI" client upgrade --upgrade-capability "$CAP" --sender "$UPGRADE_MULTISIG" \
+    # GAS_SPONSOR (v11, 2026-12): another address pays the gas (a sponsored
+    # transaction); it signs the same bytes at execute. Used when the multisig's
+    # own balance is below the upgrade's cost.
+    SPONSOR_ARGS=(); [ -n "${GAS_SPONSOR:-}" ] && SPONSOR_ARGS=(--gas-sponsor "$GAS_SPONSOR") && echo "gas sponsor: $GAS_SPONSOR"
+    # GAS_COINS: the sponsor's coins to pay with (space-separated), so a node's
+    # plugin, which uses that node's first coin, never races the upgrade for it.
+    [ -n "${GAS_COINS:-}" ] && { read -r -a _gc <<<"$GAS_COINS"; SPONSOR_ARGS+=(--gas "${_gc[@]}"); echo "gas coins: $GAS_COINS"; }
+    "$SUI" client upgrade --upgrade-capability "$CAP" --sender "$UPGRADE_MULTISIG" "${SPONSOR_ARGS[@]}" \
       --gas-budget "$GAS_BUDGET" --serialize-unsigned-transaction > "$TX_FILE.raw"
     tail -1 "$TX_FILE.raw" | tr -d '[:space:]' > "$TX_FILE"; rm -f "$TX_FILE.raw" "$SIG_FILE"
     echo "wrote $TX_FILE ($(wc -c < "$TX_FILE") chars, sha256 $(sha256sum "$TX_FILE" | cut -c1-16))"
@@ -166,7 +175,17 @@ PY
     [ -f "$TX_FILE" ] && [ -f "$SIG_FILE" ] || die "need $TX_FILE and $SIG_FILE (build, then combine)"
     confirm "upgrade $CAP to $LABEL"
     say "executing the multisig-signed upgrade"
-    "$SUI" client execute-signed-tx --tx-bytes "$(cat "$TX_FILE")" --signatures "$(cat "$SIG_FILE")" --json > "$V9_DIR/upgrade.json"
+    SIGS=("$(cat "$SIG_FILE")")
+    if [ -n "${GAS_SPONSOR:-}" ] && [ -n "${SPONSOR_SIG:-}" ]; then
+      SIGS+=("$SPONSOR_SIG"); echo "gas sponsor $GAS_SPONSOR signature supplied"
+    elif [ -n "${GAS_SPONSOR:-}" ]; then
+      SPONSOR_SIG=$("$SUI" keytool --json sign --address "$GAS_SPONSOR" --data "$(cat "$TX_FILE")" \
+        | python3 -c 'import sys,json; print(json.load(sys.stdin)["suiSignature"])')
+      [ -n "$SPONSOR_SIG" ] || die "gas sponsor $GAS_SPONSOR could not sign (key not in this keystore?)"
+      SIGS+=("$SPONSOR_SIG"); echo "gas sponsor $GAS_SPONSOR signed"
+    fi
+    SIG_ARGS=(); for _s in "${SIGS[@]}"; do SIG_ARGS+=(--signatures "$_s"); done
+    "$SUI" client execute-signed-tx --tx-bytes "$(cat "$TX_FILE")" "${SIG_ARGS[@]}" --json > "$V9_DIR/upgrade.json"
     record_upgrade "$V9_DIR/upgrade.json"
     ;;
 

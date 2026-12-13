@@ -19,8 +19,9 @@ MS_ENV="$V9_DIR/multisig.env"
 V9_ENV="$V9_DIR/deployment.env"
 PUBLISHER="0xb87fb2af21e29dd292d5b557b92d95a544794a589620f4b437f2247f075d6a1e"
 SUI="${SUI:-$(command -v sui || true)}"
-[ -x "$HOME/sui-cli/1.83.1/sui" ] && [ -z "${SUI_PINNED:-}" ] && SUI="$HOME/sui-cli/1.83.1/sui"
-MIN_CLI="1.83.1"
+# testnet moved to protocol 146 (2026-12): 1.83.1 no longer talks to it.
+for _v in 1.86.0 1.83.1; do [ -x "$HOME/sui-cli/$_v/sui" ] && [ -z "${SUI_PINNED:-}" ] && { SUI="$HOME/sui-cli/$_v/sui"; break; }; done
+MIN_CLI="1.86.0"
 
 say()  { echo; echo "=== $* ==="; }
 die()  { echo "FATAL: $*" >&2; exit 1; }

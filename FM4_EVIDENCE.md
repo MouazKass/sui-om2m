@@ -1,5 +1,10 @@
 # FM4: Crash/Restart Reconciles to Chain Truth + No Registration Loop — FIXED & VERIFIED
 
+> **Update 2026-12-09.** MN nodes now run `cseType=mn-cse` with their own CSE-ID, and the
+> loop stays away for a second reason: `org.eclipse.om2m.cseAuthentication=false` turns off
+> OM2M's own upward registration entirely. The plugin's `failover.MccRegistrar` registers each
+> node at the current on-chain parent instead. See DOCKER.md "CURRENT".
+
 Status: VERIFIED on the live testnet cluster, 2026-06-24.
 Closes invariant FM4. Supersedes the earlier "needs image rebuild" finding.
 

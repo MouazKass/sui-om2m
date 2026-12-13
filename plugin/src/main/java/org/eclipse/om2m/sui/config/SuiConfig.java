@@ -53,7 +53,6 @@ public final class SuiConfig {
     public final String  keystorePath;    // path to sui.keystore file
     public final String  parentPoa;        // this node's HTTP PoA when acting as parent
     public final String  poaFilePath;      // where to persist the current parent PoA for followers
-    public final boolean roleSwitchEnabled; // whether to invoke role-switch.sh on parent changes
     // F3: DENY handling (see das.DenyGuard / das.DenyLog / NativePtbBuilder.precheckThenSubmit)
     public final boolean precheckEnabled;      // simulate before paying; DENYs cost no gas
     public final long    denyCacheTtlMs;       // repeat DENY served locally within this TTL; 0 = off
@@ -66,6 +65,35 @@ public final class SuiConfig {
     public final boolean denyAuditFlushEnabled; // v9 only: anchor DENY batches on-chain
     public final long    denyAuditFlushIntervalMs;
     public final boolean policyDeviceBinding;   // v10: step 4 = policy::evaluate_with_device
+    // Mcc registration that follows the on-chain parent (failover.MccRegistrar).
+    public final boolean mccEnabled;            // sui.mcc.enabled
+    public final String  cseId;                 // this node's CSE-ID, e.g. mn-cse-1
+    public final String  cseName;               // this node's CSEBase name, e.g. mn-name-1
+    public final int     cseType;               // 1 = IN-CSE, 2 = MN-CSE (CSEBase cst)
+    public final String  canonicalCseId;        // cluster-wide resource key prefix (on-chain), in-cse
+    public final String  canonicalCseName;      // in-name
+    public final String  localCseBase;          // this CSE over HTTP from inside the container
+    public final String  mccOrigin;             // originator for Mcc requests (OM2M admin)
+    public final String  mccSpId;               // M2M-SP-ID (OM2M default om2m.org)
+    public final long    mccVerifyPeriodMs;     // re-check the registration at the parent this often
+    /** sui.mcc.peer.<sui address> = cseId|cseName|cst|poa, one per cluster node (self included). */
+    public final java.util.Map<String, String> mccPeers;
+    // v11: quorum early claim (failover.EarlyClaimCoordinator).
+    public final boolean earlyClaimEnabled;     // failover.early.claim.enabled
+    public final long    suspectAfterMs;        // parent silence before probing
+    public final int     earlyQuorum;           // must equal the cluster's on-chain quorum
+    public final long    earlyMaxAgeMs;         // must not exceed the on-chain max_age_ms
+    public final boolean canClaim;              // this node may become parent
+    /** Addresses allowed to claim (the same list on every node). */
+    public final java.util.List<String> claimants;
+    // v11: warm-standby IN-CSE.
+    /** This plugin runs inside a node's standby /in-cse: no failover, no Mcc; DAS only while parent. */
+    public final boolean standbyMode;
+    public final long    standbyCheckPeriodMs;  // how often the standby re-reads the chain parent
+    /** This CSE's own PoA as advertised in its Mcc registration (default: sui.parent.poa). */
+    public final String  csePoa;
+    /** The parent node's MN-CSE also registers at the (local) /in-cse. */
+    public final boolean mccRegisterWhenParent;
     // Provisioning maps: populated by the IN-CSE when tokens are minted.
     private final java.util.Map<String,String> addrIndex =
         new java.util.concurrent.ConcurrentHashMap<>();
@@ -107,7 +135,6 @@ public final class SuiConfig {
                                      System.getProperty("user.home") + "/.sui/sui_config/sui.keystore");
         this.parentPoa           = p.getProperty("sui.parent.poa", "");
         this.poaFilePath         = p.getProperty("sui.poa.file.path", "/etc/sui-cluster/current-parent-poa");
-        this.roleSwitchEnabled   = Boolean.parseBoolean(p.getProperty("sui.role.switch.enabled", "false"));
         this.precheckEnabled     = Boolean.parseBoolean(p.getProperty("sui.das.precheck.enabled", "true").trim());
         this.denyCacheTtlMs      = Long.parseLong(p.getProperty("sui.das.deny.cache.ttl.ms", "10000").trim());
         this.denyCacheMax        = Integer.parseInt(p.getProperty("sui.das.deny.cache.max", "1024").trim());
@@ -123,6 +150,33 @@ public final class SuiConfig {
         // v10 only: the function does not exist in v8/v9 packages. Off by default;
         // a bound resource then fails closed (E_DEVICE_BOUND), never open.
         this.policyDeviceBinding = Boolean.parseBoolean(p.getProperty("sui.policy.device.binding", "false").trim());
+        this.mccEnabled          = Boolean.parseBoolean(p.getProperty("sui.mcc.enabled", "false").trim());
+        this.cseId               = p.getProperty("sui.cse.id", "in-cse").trim().replaceFirst("^/", "");
+        this.cseName             = p.getProperty("sui.cse.name", "in-name").trim();
+        this.cseType             = Integer.parseInt(p.getProperty("sui.cse.type", "1").trim());
+        this.canonicalCseId      = p.getProperty("sui.resource.canonical.cse.id", "in-cse").trim().replaceFirst("^/", "");
+        this.canonicalCseName    = p.getProperty("sui.resource.canonical.cse.name", "in-name").trim();
+        this.localCseBase        = p.getProperty("sui.cse.local.base", "http://127.0.0.1:8282/").trim();
+        this.mccOrigin           = p.getProperty("sui.mcc.origin", "admin:admin").trim();
+        this.mccSpId             = p.getProperty("sui.mcc.sp.id", "om2m.org").trim();
+        this.mccVerifyPeriodMs   = Long.parseLong(p.getProperty("sui.mcc.verify.period.ms", "60000").trim());
+        java.util.Map<String, String> peers = new java.util.LinkedHashMap<>();
+        for (String k : p.stringPropertyNames()) {
+            if (k.startsWith("sui.mcc.peer.")) peers.put(k.substring("sui.mcc.peer.".length()).trim(), p.getProperty(k).trim());
+        }
+        this.mccPeers            = java.util.Collections.unmodifiableMap(peers);
+        this.earlyClaimEnabled   = Boolean.parseBoolean(p.getProperty("failover.early.claim.enabled", "false").trim());
+        this.suspectAfterMs      = Long.parseLong(p.getProperty("failover.suspect.after.ms", "3000").trim());
+        this.earlyQuorum         = Integer.parseInt(p.getProperty("failover.early.quorum", "3").trim());
+        this.earlyMaxAgeMs       = Long.parseLong(p.getProperty("failover.early.max.age.ms", "30000").trim());
+        this.canClaim            = Boolean.parseBoolean(p.getProperty("failover.can.claim", "true").trim());
+        java.util.List<String> cl = new java.util.ArrayList<>();
+        for (String a : p.getProperty("failover.claimants", "").split(",")) if (!a.trim().isEmpty()) cl.add(a.trim());
+        this.claimants           = java.util.Collections.unmodifiableList(cl);
+        this.standbyMode         = Boolean.parseBoolean(p.getProperty("sui.standby.mode", "false").trim());
+        this.standbyCheckPeriodMs = Long.parseLong(p.getProperty("sui.standby.check.period.ms", "2000").trim());
+        this.csePoa              = p.getProperty("sui.cse.poa", p.getProperty("sui.parent.poa", "")).trim();
+        this.mccRegisterWhenParent = Boolean.parseBoolean(p.getProperty("sui.mcc.register.when.parent", "false").trim());
     }
 
     private static String req(Properties p, String key) {

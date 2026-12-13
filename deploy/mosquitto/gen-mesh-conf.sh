@@ -38,6 +38,9 @@ connection bridge-${SELF}-to-$1
 address $1:1883
 topic om2m/trust/obs/+/${SELF_ADDR} out 0
 topic om2m/failover/heartbeat/+/${SELF_ADDR} out 0
+topic om2m/failover/parent/+/${SELF_ADDR} out 0
+topic om2m/failover/attest-req/+/${SELF_ADDR} out 0
+topic om2m/failover/attest/+/${SELF_ADDR} out 0
 bridge_attempt_unsubscribe false
 restart_timeout 5
 cleansession true

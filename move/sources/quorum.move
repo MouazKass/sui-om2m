@@ -126,6 +126,8 @@ module om2m_access::quorum {
     const ACT_POLICY_REMOVE_READER: u8 = 37; // text = resource, target = reader address
     const ACT_TOKEN_MINT: u8 = 40;           // target = owner, text = resource, value = expiry_ms, value2 = max_uses, value3 = ops
     const ACT_CLUSTER_SET_GATE: u8 = 50;     // target = cluster address, value = new gate
+    // v11: target = cluster address, value = quorum, value2 = cooldown_ms, value3 = max_age_ms
+    const ACT_CLUSTER_SET_EARLY_CLAIM: u8 = 51;
 
     // === Wrapped-capability keys (dynamic object fields on the Council) ===
     public struct IdentityCapKey has copy, drop, store {}
@@ -467,6 +469,26 @@ module om2m_access::quorum {
         emit_executed(council, proposal_id, &p, ctx);
     }
 
+    /// v11: CLUSTER_SET_EARLY_CLAIM - enable/retune failover::claim_parent_quorum
+    /// for a cluster whose ClusterAdminCap the council holds.
+    public fun execute_cluster_early_claim(
+        council: &mut Council,
+        proposal_id: u64,
+        cluster: &mut Cluster,
+        trust_reg: &TrustRegistry,
+        clock: &Clock,
+        ctx: &TxContext,
+    ) {
+        let p = take_ready(council, proposal_id, trust_reg, clock, ctx);
+        assert!(p.action == ACT_CLUSTER_SET_EARLY_CLAIM, E_WRONG_ACTION);
+        assert!(object::id_address(cluster) == p.target, E_WRONG_REGISTRY);
+        let key = ClusterCapKey { cluster: p.target };
+        assert!(dof::exists_(&council.id, key), E_CAP_MISSING);
+        let cap = dof::borrow<ClusterCapKey, ClusterAdminCap>(&council.id, key);
+        failover::set_early_claim_config(cap, cluster, p.value, p.value2, p.value3);
+        emit_executed(council, proposal_id, &p, ctx);
+    }
+
     // =================================================================
     //  Internals
     // =================================================================
@@ -537,7 +559,8 @@ module om2m_access::quorum {
             || a == ACT_POLICY_ADD_BLACKOUT || a == ACT_POLICY_CLEAR_BLACKOUTS
             || a == ACT_POLICY_BIND_DEVICE || a == ACT_POLICY_UNBIND_DEVICE
             || a == ACT_POLICY_ADD_READER || a == ACT_POLICY_REMOVE_READER
-            || a == ACT_TOKEN_MINT || a == ACT_CLUSTER_SET_GATE,
+            || a == ACT_TOKEN_MINT || a == ACT_CLUSTER_SET_GATE
+            || a == ACT_CLUSTER_SET_EARLY_CLAIM,
             E_WRONG_ACTION
         );
     }
@@ -585,4 +608,5 @@ module om2m_access::quorum {
     public fun act_policy_add_reader(): u8 { ACT_POLICY_ADD_READER }
     public fun act_policy_remove_reader(): u8 { ACT_POLICY_REMOVE_READER }
     public fun act_cluster_set_gate(): u8 { ACT_CLUSTER_SET_GATE }
+    public fun act_cluster_set_early_claim(): u8 { ACT_CLUSTER_SET_EARLY_CLAIM }
 }
