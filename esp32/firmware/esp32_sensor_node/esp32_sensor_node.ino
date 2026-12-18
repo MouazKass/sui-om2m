@@ -39,6 +39,9 @@
 //       on-chain identity registry (role AE), so readings cannot be forged by
 //       anyone else on the network, and a council vote can revoke the device.
 //
+//    9. (v2.5) Reads the board's real sensor, chosen per board by NODE_PROFILE
+//       in config_local.h (nodes.h): MQ-7 gas, LDR light, DHT11 or PIR motion.
+//
 //  What it does NOT do: speak oneM2M or send Sui transactions. The Pi-side bridge
 //  (pi/om2m_ipe_bridge.py) turns these MQTT messages into OM2M resources.
 //  Sensor data stays off-chain (SY1).
@@ -62,6 +65,31 @@
 #if ENABLE_DHT
 #include <DHT.h>
 DHT dht(DHT_PIN, DHT_TYPE);
+#endif
+
+#if ENABLE_PIR
+// Rising edges of the PIR output since the last reading (interrupt-counted).
+static volatile uint32_t pirEdges = 0;
+static void IRAM_ATTR onPirEdge() { pirEdges = pirEdges + 1; }
+#endif
+
+#if ENABLE_LDR || ENABLE_MQ7
+// Mean of ADC_SAMPLES reads (raw 0..4095 and calibrated pin millivolts).
+static bool readAdc(int pin, int* raw, int* mv) {
+  long r = 0, m = 0;
+  for (int i = 0; i < ADC_SAMPLES; i++) {
+    r += analogRead(pin);
+    m += analogReadMilliVolts(pin);
+    delayMicroseconds(200);
+  }
+  *raw = (int)(r / ADC_SAMPLES);
+  *mv  = (int)(m / ADC_SAMPLES);
+  if (*raw < 0 || *raw > 4095 || *mv < 0 || *mv > 3600) {   // cannot happen on a sane ADC: never send it
+    Serial.printf("[sensor] skipped ADC read on GPIO%d out of range: raw=%d mv=%d\n", pin, *raw, *mv);
+    return false;
+  }
+  return true;
+}
 #endif
 
 WiFiClient   net;
@@ -101,6 +129,17 @@ static bool fbPublish(const char* payload) {
   return ok;
 }
 
+// Readings still waiting for a bridge ack (for the serial log).
+static uint32_t unackedCount() {
+#if FLASH_BUFFER
+  return (uint32_t)fb::unacked();
+#else
+  uint32_t k = 0;
+  for (int i = 0; i < RESEND_SLOTS; i++) if (slots[i].used && !slots[i].acked) k++;
+  return k;
+#endif
+}
+
 // ---- state ------------------------------------------------------------------
 static unsigned long lastReadingMs   = 0;
 static unsigned long wifiLostSinceMs = 0;
@@ -110,8 +149,8 @@ static bool ntpStarted = false;
 // -----------------------------------------------------------------------------
 static void blink(int times, int ms) {
   for (int i = 0; i < times; i++) {
-    digitalWrite(STATUS_LED_PIN, HIGH); delay(ms);
-    digitalWrite(STATUS_LED_PIN, LOW);  delay(ms);
+    digitalWrite(STATUS_LED_PIN, STATUS_LED_ON);  delay(ms);
+    digitalWrite(STATUS_LED_PIN, STATUS_LED_OFF); delay(ms);
   }
 }
 
@@ -145,6 +184,20 @@ static uint32_t unixTime() {
 }
 
 // ---- incoming: cluster membership and acks ----------------------------------
+static uint32_t unackedCount();
+
+// One serial line per rejected ack (fw 2.5; log only, verification unchanged).
+// seq is read from the raw message, so for a forged ack it is the CLAIMED seq.
+// Format (parsed by the attacker-node experiments):
+//   [ack] REJECTED reason=<untrusted_key|unsigned|bad_signature|wrong_epoch|wrong_device> seq=<S> — reading still held (buffer=<N>)
+static void logAckRejected(const char* reason, const char* raw) {
+  const char* ps = strstr(raw, "\"seq\":");
+  char seqTxt[12] = "?";
+  if (ps) snprintf(seqTxt, sizeof(seqTxt), "%lu", strtoul(ps + 6, nullptr, 10));
+  Serial.printf("[ack] REJECTED reason=%s seq=%s \xE2\x80\x94 reading still held (buffer=%lu)\n",
+                reason, seqTxt, (unsigned long)unackedCount());
+}
+
 static void onMessage(char* topic, byte* payload, unsigned int len) {
   char buf[512];
   if (len >= sizeof(buf)) return;
@@ -162,10 +215,10 @@ static void onMessage(char* topic, byte* payload, unsigned int len) {
     static char body[512];
     char idField[80];
     snprintf(idField, sizeof(idField), "\"id\":\"%s\"", DEVICE_ID);
-    if (!devkey::verifyAck(buf, len, body, sizeof(body)) || !strstr(body, idField)) {
-      if (devkey::acksRejected++ % 20 == 0)
-        Serial.printf("[ack] ignored an unsigned/forged ack (%lu so far)\n",
-                      (unsigned long)devkey::acksRejected);
+    bool sigOk = devkey::verifyAck(buf, len, body, sizeof(body));
+    if (!sigOk || !strstr(body, idField)) {
+      devkey::acksRejected++;
+      logAckRejected(sigOk ? "wrong_device" : devkey::ackRejectReason, buf);
       return;
     }
     const char* src = body;
@@ -177,10 +230,15 @@ static void onMessage(char* topic, byte* payload, unsigned int len) {
     if (!pe || !ps) return;
     e = strtoul(pe + 8, nullptr, 10);
     s = strtoul(ps + 6, nullptr, 10);
+    bool fbTook = false;
 #if FLASH_BUFFER
-    if (fb::ack(e, s)) firstUnackedPubMs = 0;   // also confirms a backlog from an earlier power-up
+    fbTook = fb::ack(e, s);          // also confirms a backlog from an earlier power-up
+    if (fbTook) firstUnackedPubMs = 0;
 #endif
-    if (e != epoch) return;          // an ack from an earlier power-up
+    if (e != epoch) {                // an ack from an earlier power-up
+      if (!fbTook) logAckRejected("wrong_epoch", src);
+      return;
+    }
     Slot& sl = slots[s % RESEND_SLOTS];
     if (sl.used && sl.seq == s) sl.acked = true;
     firstUnackedPubMs = 0;           // a bridge is alive behind this broker
@@ -303,20 +361,55 @@ static bool buildReading(char* out, size_t cap, uint32_t seq) {
     t = dht.readTemperature();
     h = dht.readHumidity();
   }
-  if (!isnan(t) && !isnan(h)) {
+  if (!isnan(t) && !isnan(h) &&
+      (t < DHT_T_MIN || t > DHT_T_MAX || h < DHT_H_MIN || h > DHT_H_MAX)) {
+    // A glitched read (bad checksum that slipped through, loose wire): never send it.
+    Serial.printf("[sensor] skipped DHT read out of range: %.1f C %.1f %%\n", t, h);
+    n += snprintf(out + n, cap - n, ",\"dht_ok\":false");
+  } else if (!isnan(t) && !isnan(h)) {
     n += snprintf(out + n, cap - n, ",\"temperature\":%.1f,\"humidity\":%.1f", t, h);
     any = true;
   } else {
     n += snprintf(out + n, cap - n, ",\"dht_ok\":false");
-    Serial.println("[dht] read failed twice; check wiring (VCC 3.3V, DATA->GPIO4, GND)");
+    Serial.printf("[dht] read failed twice; check wiring (VCC 3.3V, DATA->GPIO%d + 10k to 3V3, GND)\n", DHT_PIN);
   }
 #endif
 
 #if ENABLE_LDR
-  int raw = analogRead(LDR_PIN);       // 0..4095 (12-bit)
-  int pct = (int)((raw * 100L) / 4095L);
-  n += snprintf(out + n, cap - n, ",\"light_raw\":%d,\"light_pct\":%d", raw, pct);
-  any = true;
+  {
+    int raw, mv;
+    if (readAdc(LDR_PIN, &raw, &mv)) {   // 0..4095 (12-bit)
+    int pct = (int)((raw * 100L) / 4095L);
+    n += snprintf(out + n, cap - n, ",\"light_raw\":%d,\"light_pct\":%d", raw, pct);
+    any = true;
+    }
+  }
+#endif
+
+#if ENABLE_MQ7
+  {
+    int raw, pinMv;
+    if (readAdc(MQ7_PIN, &raw, &pinMv)) {
+    long aoMv = (long)pinMv * MQ7_DIVIDER_X100 / 100;   // undo the divider: the module's AO voltage
+    n += snprintf(out + n, cap - n, ",\"gas_raw\":%d,\"gas_mv\":%ld", raw, aoMv);
+    if (millis() < MQ7_WARMUP_MS) n += snprintf(out + n, cap - n, ",\"gas_warmup\":true");
+    any = true;
+    }
+  }
+#endif
+
+#if ENABLE_PIR
+  {
+    noInterrupts();
+    uint32_t edges = pirEdges;
+    pirEdges = 0;
+    interrupts();
+    int level = digitalRead(PIR_PIN);
+    int motion = (edges > 0 || level == HIGH) ? 1 : 0;   // still high = motion still going on
+    n += snprintf(out + n, cap - n, ",\"motion\":%d,\"motion_events\":%lu", motion, (unsigned long)edges);
+    if (millis() < PIR_WARMUP_MS) n += snprintf(out + n, cap - n, ",\"pir_warmup\":true");
+    any = true;
+  }
 #endif
 #endif  // SIMULATE_SENSORS
 
@@ -342,7 +435,7 @@ static void takeReading() {
     bool ok = mqtt.publish(topicTelemetry, s.payload, false);
     if (ok && !firstUnackedPubMs) firstUnackedPubMs = millis();
     Serial.printf("[pub] %s seq=%lu %s\n", ok ? "ok " : "ERR", (unsigned long)seq, s.payload);
-    if (ok) { digitalWrite(STATUS_LED_PIN, HIGH); delay(30); digitalWrite(STATUS_LED_PIN, LOW); }
+    if (ok) { digitalWrite(STATUS_LED_PIN, STATUS_LED_ON); delay(30); digitalWrite(STATUS_LED_PIN, STATUS_LED_OFF); }
   } else {
     Serial.printf("[buf] seq=%lu kept for resend (not connected)\n", (unsigned long)seq);
   }
@@ -369,12 +462,22 @@ void setup() {
   Serial.begin(115200);
   delay(1500);
   pinMode(STATUS_LED_PIN, OUTPUT);
-#if ENABLE_LDR
+  digitalWrite(STATUS_LED_PIN, STATUS_LED_OFF);
+#if ENABLE_LDR || ENABLE_MQ7
   analogReadResolution(12);
+#endif
+#if ENABLE_LDR
   pinMode(LDR_PIN, INPUT);
+#endif
+#if ENABLE_MQ7
+  pinMode(MQ7_PIN, INPUT);
 #endif
 #if ENABLE_DHT
   dht.begin();
+#endif
+#if ENABLE_PIR
+  pinMode(PIR_PIN, INPUT_PULLDOWN);  // a loose wire reads "no motion", not noise
+  attachInterrupt(digitalPinToInterrupt(PIR_PIN), onPirEdge, RISING);
 #endif
 
   prefs.begin("sui-esp32", false);
@@ -401,7 +504,16 @@ void setup() {
   Serial.printf("\n[boot] %s fw=%s epoch=%lu boot=%s brokers=%d home=%s\n", DEVICE_ID, FW_VERSION,
                 (unsigned long)epoch, bootId, sel.n, HOME_NODE);
 #if SIMULATE_SENSORS
-  Serial.println("[sensor] SIMULATED readings (no DHT/LDR read); every reading carries \"sim\":true");
+  Serial.println("[sensor] SIMULATED readings (no sensor read); every reading carries \"sim\":true");
+#else
+  Serial.printf("[sensor] profile %d:%s%s%s%s\n",
+#ifdef NODE_PROFILE
+                NODE_PROFILE,
+#else
+                0,
+#endif
+                ENABLE_DHT ? " DHT11" : "", ENABLE_LDR ? " LDR" : "",
+                ENABLE_MQ7 ? " MQ-7" : "", ENABLE_PIR ? " PIR" : "");
 #endif
 
   connectWifi();                     // radio on: the hardware RNG is now truly random

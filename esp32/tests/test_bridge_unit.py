@@ -47,6 +47,26 @@ class Validation(unittest.TestCase):
         with self.assertRaises(b.Rejected):
             b.validate_telemetry("esp32-dht-01", b"{oops")
 
+    def test_fw25_sensor_readings(self):
+        base = {k: V2[k] for k in ("v", "id", "epoch", "boot", "seq", "ts", "rssi")}
+        for ok in (dict(base, gas_raw=1620, gas_mv=2610, gas_warmup=True),       # MQ-7 node
+                   dict(base, light_raw=2048, light_pct=50),                       # LDR node
+                   dict(base, temperature=18.5, humidity=43.0),                    # DHT11 node
+                   dict(base, motion=1, motion_events=2, pir_warmup=True),         # PIR node
+                   dict(base, motion=0, motion_events=0)):
+            self.assertEqual(b.validate_telemetry("esp32-dht-01", raw(ok)), ok)
+        for bad, why in ((dict(base, gas_raw=5000), "range_gas_raw"),
+                         (dict(base, gas_mv=7000), "range_gas_mv"),
+                         (dict(base, motion=2), "range_motion"),
+                         (dict(base, motion=0.5), "bad_motion"),
+                         (dict(base, motion=True), "bad_motion"),
+                         (dict(base, motion=1, motion_events=-1), "bad_motion_events"),
+                         (dict(base, gas_raw=100, gas_warmup="yes"), "bad_gas_warmup"),
+                         (dict(base, motion_events=3), "no_measurement")):
+            with self.assertRaises(b.Rejected) as cm:
+                b.validate_telemetry("esp32-dht-01", raw(bad))
+            self.assertEqual(str(cm.exception), why)
+
     def test_same_reading_same_key_across_brokers(self):
         a = b.reading_key(b.validate_telemetry("esp32-dht-01", raw(dict(V2, via="rpi2"))))
         c = b.reading_key(b.validate_telemetry("esp32-dht-01", raw(dict(V2, via="rpi3"))))

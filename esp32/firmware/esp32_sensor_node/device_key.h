@@ -122,9 +122,15 @@ static int loadAckKeys(const char* csv) {
 
 // Verifies a raw ack. On success copies the SIGNED body ("{...}" without sig)
 // into body; the caller parses only that copy, so nothing unsigned is used.
+// Why the last verifyAck() call failed (for the serial log only; fw 2.5):
+// "unsigned" (no well-formed sig field), "untrusted_key" (no single apk, or one
+// that is not pinned), "bad_signature" (pinned key, signature does not verify).
+static const char* ackRejectReason = "";
+
 static bool verifyAck(const char* json, size_t n, char* body, size_t cap) {
   static const char SIG[] = ",\"sig\":\"";
   const size_t sl = sizeof(SIG) - 1;
+  ackRejectReason = "unsigned";
   if (n < sl + 130 + 2) return false;
   size_t i = n - (sl + 128 + 2);                       // ,"sig":" must start exactly here
   if (memcmp(json + i, SIG, sl) != 0 || json[n - 2] != '"' || json[n - 1] != '}') return false;
@@ -134,6 +140,7 @@ static bool verifyAck(const char* json, size_t n, char* body, size_t cap) {
   memcpy(body, json, i);
   body[i] = '}';
   body[i + 1] = 0;
+  ackRejectReason = "untrusted_key";
   const char* a = strstr(body, "\"apk\":\"");
   if (!a || strstr(a + 1, "\"apk\":\"")) return false;   // exactly one apk field
   a += 7;
@@ -143,11 +150,14 @@ static bool verifyAck(const char* json, size_t n, char* body, size_t cap) {
   bool pinned = false;
   for (int k = 0; k < nAckKeys && !pinned; k++) pinned = memcmp(apk, ackKeys[k], sizeof(apk)) == 0;
   if (!pinned) return false;
+  ackRejectReason = "bad_signature";
   static unsigned char msg[18 + 512];
   if (sizeof(ACK_DOMAIN) + i + 1 > sizeof(msg)) return false;
   memcpy(msg, ACK_DOMAIN, sizeof(ACK_DOMAIN));        // includes the NUL
   memcpy(msg + sizeof(ACK_DOMAIN), body, i + 1);
-  return crypto_sign_verify_detached(sig, msg, sizeof(ACK_DOMAIN) + i + 1, apk) == 0;
+  bool ok = crypto_sign_verify_detached(sig, msg, sizeof(ACK_DOMAIN) + i + 1, apk) == 0;
+  if (ok) ackRejectReason = "";
+  return ok;
 }
 
 }  // namespace devkey

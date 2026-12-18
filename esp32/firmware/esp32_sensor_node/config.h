@@ -18,6 +18,11 @@
 #endif
 #endif
 
+// ---- Which physical node this build is for (nodes.h) ---------------------------
+// config_local.h sets NODE_PROFILE 1..4; nodes.h then sets the DEVICE_ID, the
+// sensor, its pin and the status LED for that board.
+#include "nodes.h"
+
 // ---- WiFi --------------------------------------------------------------------
 // The ESP32 must join a 2.4 GHz network that can reach the Raspberry Pis.
 // Testbed: ESB1032-2.4 (same router and LAN as ESB1032-5, 192.168.1.0/24).
@@ -72,7 +77,7 @@
 #ifndef DEVICE_ID
 #define DEVICE_ID        "esp32-dht-01"
 #endif
-#define FW_VERSION       "2.4.1"   // 2.3: durable flash buffer; 2.4: signed OTA; 2.4.1: buffer on raw flash slots (no LittleFS), SIMULATE_SENSORS option
+#define FW_VERSION       "2.5.0"   // 2.3: durable flash buffer; 2.4: signed OTA; 2.4.1: buffer on raw flash slots (no LittleFS), SIMULATE_SENSORS option; 2.5: real sensors per node (nodes.h: MQ-7, LDR, DHT11, PIR)
 
 // ---- Signed acknowledgements (v2.2) -------------------------------------------
 // A reading leaves the resend buffer only on an ack signed by one of the
@@ -93,24 +98,95 @@
 #endif
 
 // ---- Sensors (set to 0 to disable one) ----------------------------------------
-// SIMULATE_SENSORS 1: no DHT/LDR is read; the board sends plausible simulated
+// The four testbed nodes set these through NODE_PROFILE (nodes.h). The defaults
+// below (DHT11 on GPIO4 + LDR on GPIO34) are the fw 2.4 single-board layout.
+//
+// SIMULATE_SENSORS 1: no sensor is read; the board sends plausible simulated
 // temperature/humidity/light, flagged "sim":true in every signed reading.
 // For a board with no (working) sensor attached; set it in config_local.h.
 #ifndef SIMULATE_SENSORS
 #define SIMULATE_SENSORS 0
 #endif
+
+// DHT11 temperature + humidity -> "temperature" (degC), "humidity" (%)
 #ifndef ENABLE_DHT
 #define ENABLE_DHT       1
 #endif
-#define DHT_PIN          4        // DHT11 data pin -> GPIO 4
+#ifndef DHT_PIN
+#define DHT_PIN          4        // DHT11 data pin (bare 4-pin sensor: 10k DATA -> 3V3)
+#endif
 #define DHT_TYPE         DHT11
+// A DHT read outside these limits is skipped (logged on serial, never sent).
+// DHT11 datasheet range: 0..50 degC, 20..90 %RH.
+#ifndef DHT_T_MIN
+#define DHT_T_MIN        0.0f
+#endif
+#ifndef DHT_T_MAX
+#define DHT_T_MAX        50.0f
+#endif
+#ifndef DHT_H_MIN
+#define DHT_H_MIN        20.0f
+#endif
+#ifndef DHT_H_MAX
+#define DHT_H_MAX        90.0f
+#endif
 
+// LDR photocell (3V3 -> LDR -> pin -> 10k -> GND: brighter = higher)
+//   -> "light_raw" (0..4095), "light_pct" (0..100)
 #ifndef ENABLE_LDR
 #define ENABLE_LDR       1
 #endif
-#define LDR_PIN          34       // LDR voltage divider -> GPIO 34 (ADC1, input-only)
+#ifndef LDR_PIN
+#define LDR_PIN          34       // ADC1 only (GPIO32-39): ADC2 does not work with Wi-Fi on
+#endif
 
+// MQ-7 carbon-monoxide module, analog output AO through a divider (the module
+// runs on 5 V, the pin takes at most 3.3 V)
+//   -> "gas_raw" (0..4095 at the pin), "gas_mv" (AO voltage in mV, divider undone),
+//      "gas_warmup":true while the heater is still settling.
+// The module heats at a constant 5 V (no 1.4 V / 5 V cycle), so the value is a
+// relative CO/gas level, not calibrated ppm.
+#ifndef ENABLE_MQ7
+#define ENABLE_MQ7       0
+#endif
+#ifndef MQ7_PIN
+#define MQ7_PIN          34       // ADC1
+#endif
+#ifndef MQ7_DIVIDER_X100
+#define MQ7_DIVIDER_X100 200      // (R1+R2)/R2 x 100: 10k/10k -> 2.00
+#endif
+#ifndef MQ7_WARMUP_MS
+#define MQ7_WARMUP_MS    180000UL // readings in the first 3 min carry "gas_warmup":true
+#endif
+
+// PIR motion sensor (HC-SR501 style, 3.3 V logic output)
+//   -> "motion" (1 if motion was seen since the last reading, else 0),
+//      "motion_events" (rising edges since the last reading),
+//      "pir_warmup":true for the first minute (the PIR calibrates itself).
+// Edges are counted by an interrupt, so a short trigger between two readings
+// is never missed.
+#ifndef ENABLE_PIR
+#define ENABLE_PIR       0
+#endif
+#ifndef PIR_PIN
+#define PIR_PIN          27
+#endif
+#ifndef PIR_WARMUP_MS
+#define PIR_WARMUP_MS    60000UL
+#endif
+
+// Analog sensors are averaged over this many samples per reading.
+#ifndef ADC_SAMPLES
+#define ADC_SAMPLES      16
+#endif
+
+#ifndef STATUS_LED_PIN
 #define STATUS_LED_PIN   2        // on-board LED on most ESP32 DevKit boards
+#endif
+#ifndef STATUS_LED_ON
+#define STATUS_LED_ON    HIGH     // the ESP32-CAM's LED (GPIO33) is active LOW (nodes.h)
+#endif
+#define STATUS_LED_OFF   (STATUS_LED_ON == HIGH ? LOW : HIGH)
 
 // ---- Timing --------------------------------------------------------------------
 #ifndef PUBLISH_INTERVAL_MS

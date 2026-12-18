@@ -22,6 +22,16 @@ inline void pinMode(int, int) {}
 inline void digitalWrite(int, int) {}
 inline void analogReadResolution(int) {}
 inline int analogRead(int) { return 1000 + (int)(g_virtual_ms / 100 % 2000); }
+inline uint32_t analogReadMilliVolts(int p) { return (uint32_t)analogRead(p) * 3300u / 4095u; }
+inline void delayMicroseconds(unsigned int) {}
+#define INPUT_PULLDOWN 9
+#define RISING 1
+#define IRAM_ATTR
+inline int digitalRead(int) { return LOW; }
+inline int digitalPinToInterrupt(int p) { return p; }
+inline void attachInterrupt(int, void (*)(), int) {}
+inline void noInterrupts() {}
+inline void interrupts() {}
 inline uint32_t esp_random() { return 0xA1B2C3D4u; }
 struct HostSerial {
   void begin(int) {}

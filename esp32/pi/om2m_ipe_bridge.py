@@ -125,11 +125,20 @@ MEASUREMENT_RANGES = {
     "humidity":    (0.0, 100.0),
     "light_raw":   (0, 4095),         # ESP32 12-bit ADC
     "light_pct":   (0, 100),
+    "gas_raw":     (0, 4095),         # MQ-7 at the ADC pin (fw 2.5)
+    "gas_mv":      (0, 6600),         # MQ-7 AO in mV, divider undone (3.3 V x 2)
+    "motion":      (0, 1),            # PIR: motion seen since the previous reading
 }
+# Fields that must be whole numbers when present (a PIR state of 0.5 is not one).
+INTEGER_FIELDS = ("light_raw", "light_pct", "gas_raw", "gas_mv", "motion", "motion_events")
 META_RANGES = {
     "rssi":  (-127, 0),
     "up_ms": (0, 2**32 - 1),
+    "motion_events": (0, 2**32 - 1),  # PIR rising edges since the previous reading
 }
+# Fields copied into the AE's "latest=" label.
+LATEST_FIELDS = ("epoch", "seq", "ts", "rx_ts", "temperature", "humidity", "light_raw", "light_pct",
+                 "gas_raw", "gas_mv", "gas_warmup", "motion", "motion_events", "pir_warmup", "sim", "node")
 
 # ---------------------------------------------------------------------------
 # Config
@@ -272,6 +281,12 @@ def validate_telemetry(device, raw: bytes) -> dict:
             found += 1
     for field, (lo, hi) in META_RANGES.items():
         if field in msg and (not _num(msg[field]) or not lo <= msg[field] <= hi):
+            raise Rejected(f"bad_{field}")
+    for field in INTEGER_FIELDS:
+        if field in msg and not isinstance(msg[field], int):
+            raise Rejected(f"bad_{field}")
+    for field in ("gas_warmup", "pir_warmup", "sim"):
+        if field in msg and not isinstance(msg[field], bool):
             raise Rejected(f"bad_{field}")
     if found == 0:
         raise Rejected("no_measurement")
@@ -1156,8 +1171,7 @@ class Bridge:
         if now - dev.last_label_at < self.latest_min_s:
             return
         dev.last_label_at = now
-        latest = {k: record[k] for k in ("epoch", "seq", "ts", "rx_ts", "temperature", "humidity",
-                                          "light_raw", "light_pct", "sim", "node") if k in record}
+        latest = {k: record[k] for k in LATEST_FIELDS if k in record}
         lbl = dev.labels() + ["latest=" + json.dumps(latest, separators=(",", ":"), sort_keys=True)]
         try:
             code = cse.update(pl.ae_ri, "m2m:ae", {"lbl": lbl})

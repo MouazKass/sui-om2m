@@ -10,5 +10,8 @@
 #define HOME_NODE            "cluster"
 #define CLUSTER_ALLOW_PREFIX "192.168.1.250"
 
-// Unique per board.
-// #define DEVICE_ID         "esp32-dht-02"
+// Which board this build is for (nodes.h): sets DEVICE_ID, sensor and pins.
+//   1 = NodeMCU 1, esp32-hw-01, MQ-7     2 = NodeMCU 2, esp32-hw-02, LDR
+//   3 = ESP32-CAM 1, esp32-hw-03, DHT11  4 = ESP32-CAM 2, esp32-hw-04, PIR
+// Change this one number before each upload.
+#define NODE_PROFILE 1
