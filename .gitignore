@@ -8,3 +8,6 @@ move/build/
 *:Zone.Identifier
 plugin/target/
 target/
+
+# Per-site secrets (Wi-Fi password, broker addr) - never commit
+**/config_local.h

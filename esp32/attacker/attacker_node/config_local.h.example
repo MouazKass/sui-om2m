@@ -1,0 +1,18 @@
+// config_local.h - site settings for the attacker node. Copy to config_local.h
+// (gitignored) and fill in the Wi-Fi password. Use the SAME values as the real
+// sensors' config_local.h so this board reaches the same broker. Never commit.
+#pragma once
+
+#define WIFI_SSID    "ESB1032-2.4"
+#define WIFI_PASS    "YOUR_WIFI_PASSWORD"
+
+// The cluster VIP (keepalived) - one address, always on a healthy Pi.
+#define BROKER_HOST  "192.168.1.250"
+#define BROKER_PORT  1883
+
+// Optional: start in a specific scenario (A/B/C/D/E). Default is 'A'.
+// #define SCENARIO  'A'
+
+// The registered device scenario B/E try to impersonate when nothing has been
+// captured off the wire yet.
+// #define TARGET_DEVICE_ID "esp32-hw-01"
