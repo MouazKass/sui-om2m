@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 720" font-family="Segoe UI, Arial, sans-serif" font-size="14">
+  <rect width="1000" height="720" fill="#ffffff"/>
+  <style>
+    .board { fill:#1f2937; }
+    .bt { fill:#ffffff; font-weight:600; }
+    .pin { fill:#e5e7eb; font-size:13px; }
+    .sens { fill:#eef2ff; stroke:#6366f1; stroke-width:1.5; }
+    .st { fill:#111827; font-weight:600; }
+    .sp { fill:#374151; font-size:13px; }
+    .res { fill:#fde68a; stroke:#92400e; stroke-width:1.2; }
+    .rt { fill:#92400e; font-size:12px; }
+    .title { fill:#111827; font-size:16px; font-weight:700; }
+    .w5 { stroke:#dc2626; stroke-width:3; fill:none; }
+    .w3 { stroke:#ea580c; stroke-width:3; fill:none; }
+    .wg { stroke:#111827; stroke-width:3; fill:none; }
+    .ws { stroke:#2563eb; stroke-width:3; fill:none; }
+    .legend { font-size:13px; fill:#374151; }
+  </style>
+
+  <!-- ===== Node 1: MQ-7 ===== -->
+  <text x="20" y="30" class="title">Node 1 · esp32-hw-01 · NodeMCU-32S + MQ-7 gas</text>
+  <rect x="20" y="50" width="170" height="250" rx="8" class="board"/>
+  <text x="35" y="75" class="bt">NodeMCU-32S</text>
+  <text x="35" y="120" class="pin">5V</text>
+  <text x="35" y="170" class="pin">GND</text>
+  <text x="35" y="220" class="pin">P34 (GPIO34)</text>
+  <rect x="330" y="90" width="140" height="150" rx="8" class="sens"/>
+  <text x="345" y="115" class="st">MQ-7 module</text>
+  <text x="345" y="145" class="sp">VCC</text>
+  <text x="345" y="175" class="sp">GND</text>
+  <text x="345" y="205" class="sp">AO</text>
+  <text x="345" y="230" class="sp">DO (unused)</text>
+  <path d="M190 115 H260 V140 H340" class="w5"/>
+  <path d="M190 165 H270 V170 H340" class="wg"/>
+  <path d="M340 200 H300 V215 H275" class="ws"/>
+  <rect x="215" y="208" width="60" height="14" rx="3" class="res"/>
+  <text x="225" y="236" class="rt">10k</text>
+  <path d="M215 215 H190" class="ws"/>
+  <path d="M200 215 V265" class="wg"/>
+  <rect x="193" y="240" width="14" height="40" rx="3" class="res"/>
+  <text x="212" y="266" class="rt">10k from P34 to GND</text>
+
+  <!-- ===== Node 2: LDR ===== -->
+  <text x="520" y="30" class="title">Node 2 · esp32-hw-02 · NodeMCU-32S + LDR</text>
+  <rect x="520" y="50" width="170" height="250" rx="8" class="board"/>
+  <text x="535" y="75" class="bt">NodeMCU-32S</text>
+  <text x="535" y="120" class="pin">3V3</text>
+  <text x="535" y="170" class="pin">GND</text>
+  <text x="535" y="220" class="pin">P35 (GPIO35)</text>
+  <path d="M690 115 H800" class="w3"/>
+  <rect x="800" y="95" width="80" height="40" rx="18" class="sens"/>
+  <text x="822" y="120" class="st">LDR</text>
+  <path d="M880 115 H920 V215 H690" class="ws"/>
+  <path d="M760 215 V165 H690" class="wg"/>
+  <rect x="753" y="175" width="14" height="34" rx="3" class="res"/>
+  <text x="772" y="196" class="rt">10k</text>
+  <text x="790" y="250" class="sp">more light = higher value</text>
+
+  <!-- ===== Node 3: DHT11 ===== -->
+  <text x="20" y="370" class="title">Node 3 · esp32-hw-03 · ESP32 DevKit V1 + DHT11</text>
+  <rect x="20" y="390" width="170" height="250" rx="8" class="board"/>
+  <text x="35" y="415" class="bt">ESP32 DevKit V1</text>
+  <text x="35" y="460" class="pin">3V3</text>
+  <text x="35" y="510" class="pin">GND</text>
+  <text x="35" y="560" class="pin">D4 (GPIO4)</text>
+  <rect x="330" y="430" width="140" height="170" rx="8" class="sens"/>
+  <text x="345" y="455" class="st">DHT11 (4 pins)</text>
+  <text x="345" y="485" class="sp">1 VCC</text>
+  <text x="345" y="515" class="sp">2 DATA</text>
+  <text x="345" y="545" class="sp">3 (unused)</text>
+  <text x="345" y="575" class="sp">4 GND</text>
+  <path d="M190 455 H340 V480" class="w3"/>
+  <path d="M190 505 H250 V570 H340" class="wg"/>
+  <path d="M190 555 H290 V510 H340" class="ws"/>
+  <path d="M300 455 V470" class="w3"/>
+  <rect x="293" y="468" width="14" height="34" rx="3" class="res"/>
+  <path d="M300 502 V510" class="ws"/>
+  <text x="315" y="625" class="rt">10k pull-up from DATA to 3V3</text>
+
+  <!-- ===== Node 4: PIR ===== -->
+  <text x="520" y="370" class="title">Node 4 · esp32-hw-04 · ESP32 DevKit V1 + PIR</text>
+  <rect x="520" y="390" width="170" height="250" rx="8" class="board"/>
+  <text x="535" y="415" class="bt">ESP32 DevKit V1</text>
+  <text x="535" y="460" class="pin">VIN (5V)</text>
+  <text x="535" y="510" class="pin">GND</text>
+  <text x="535" y="560" class="pin">D27 (GPIO27)</text>
+  <rect x="830" y="430" width="140" height="150" rx="8" class="sens"/>
+  <text x="845" y="455" class="st">PIR HC-SR501</text>
+  <text x="845" y="485" class="sp">VCC</text>
+  <text x="845" y="515" class="sp">OUT</text>
+  <text x="845" y="545" class="sp">GND</text>
+  <path d="M690 455 H760 V480 H840" class="w5"/>
+  <path d="M690 555 H780 V510 H840" class="ws"/>
+  <path d="M690 505 H740 V540 H840" class="wg"/>
+  <text x="720" y="600" class="sp">no resistors needed</text>
+
+  <!-- legend -->
+  <line x1="20" y1="690" x2="50" y2="690" class="w5"/><text x="58" y="695" class="legend">5V</text>
+  <line x1="110" y1="690" x2="140" y2="690" class="w3"/><text x="148" y="695" class="legend">3V3</text>
+  <line x1="210" y1="690" x2="240" y2="690" class="wg"/><text x="248" y="695" class="legend">GND</text>
+  <line x1="310" y1="690" x2="340" y2="690" class="ws"/><text x="348" y="695" class="legend">signal</text>
+  <rect x="420" y="683" width="30" height="14" rx="3" class="res"/><text x="458" y="695" class="legend">resistor</text>
+  <text x="560" y="695" class="legend">USB unplugged while wiring · one wire per pin</text>
+</svg>

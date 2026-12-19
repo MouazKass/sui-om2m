@@ -113,8 +113,9 @@ From the dashboard you can:
    first. On boot the board prints `[ack] 5 pinned bridge ack key(s)`; with none it
    accepts no ack and says so.
 3. Wiring: the four testbed boards each carry one sensor (MQ-7, LDR, DHT11, PIR),
-   chosen by `NODE_PROFILE` in `config_local.h`; pins, wiring, fields and the CAM
-   flashing steps are in [firmware/NODES.md](firmware/NODES.md). Without a profile the
+   chosen by the node number (`NODE_PROFILE`); pins, wiring, fields and the
+   one-command flash script (`firmware/flash_node.ps1`) are in
+   [firmware/NODES.md](firmware/NODES.md). Without a profile the
    fw 2.4 layout applies: DHT11 VCC→3.3 V, DATA→GPIO4, GND→GND, and the LDR divider
    into GPIO34 (LDR to 3.3 V, 10 kΩ to GND).
 4. Upload. Hold BOOT if it hangs on "Connecting…". In the Serial Monitor at 115200

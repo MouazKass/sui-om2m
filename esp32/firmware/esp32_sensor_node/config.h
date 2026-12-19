@@ -19,7 +19,7 @@
 #endif
 
 // ---- Which physical node this build is for (nodes.h) ---------------------------
-// config_local.h sets NODE_PROFILE 1..4; nodes.h then sets the DEVICE_ID, the
+// NODE_PROFILE 1..4 (from flash_node.ps1 or config_local.h); nodes.h then sets the DEVICE_ID, the
 // sensor, its pin and the status LED for that board.
 #include "nodes.h"
 
@@ -184,7 +184,7 @@
 #define STATUS_LED_PIN   2        // on-board LED on most ESP32 DevKit boards
 #endif
 #ifndef STATUS_LED_ON
-#define STATUS_LED_ON    HIGH     // the ESP32-CAM's LED (GPIO33) is active LOW (nodes.h)
+#define STATUS_LED_ON    HIGH     // set LOW in config_local.h for a board whose LED lights on LOW
 #endif
 #define STATUS_LED_OFF   (STATUS_LED_ON == HIGH ? LOW : HIGH)
 

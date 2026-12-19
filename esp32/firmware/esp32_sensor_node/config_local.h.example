@@ -12,6 +12,8 @@
 
 // Which board this build is for (nodes.h): sets DEVICE_ID, sensor and pins.
 //   1 = NodeMCU 1, esp32-hw-01, MQ-7     2 = NodeMCU 2, esp32-hw-02, LDR
-//   3 = ESP32-CAM 1, esp32-hw-03, DHT11  4 = ESP32-CAM 2, esp32-hw-04, PIR
+//   3 = new DevKit #1, esp32-hw-03, DHT11  4 = new DevKit #2, esp32-hw-04, PIR
 // Change this one number before each upload.
+#ifndef NODE_PROFILE          // flash_node.ps1 passes it on the command line
 #define NODE_PROFILE 1
+#endif
