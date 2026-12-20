@@ -18,12 +18,12 @@
   </style>
 
   <!-- ===== Node 1: MQ-7 ===== -->
-  <text x="20" y="30" class="title">Node 1 · esp32-hw-01 · NodeMCU-32S + MQ-7 gas</text>
+  <text x="20" y="30" class="title">Node 3 · esp32-hw-03 · ESP32 DevKit V1 + MQ-7 gas</text>
   <rect x="20" y="50" width="170" height="250" rx="8" class="board"/>
-  <text x="35" y="75" class="bt">NodeMCU-32S</text>
-  <text x="35" y="120" class="pin">5V</text>
+  <text x="35" y="75" class="bt">ESP32 DevKit V1</text>
+  <text x="35" y="120" class="pin">VIN (5V)</text>
   <text x="35" y="170" class="pin">GND</text>
-  <text x="35" y="220" class="pin">P34 (GPIO34)</text>
+  <text x="35" y="220" class="pin">D34 (GPIO34)</text>
   <rect x="330" y="90" width="140" height="150" rx="8" class="sens"/>
   <text x="345" y="115" class="st">MQ-7 module</text>
   <text x="345" y="145" class="sp">VCC</text>
@@ -38,10 +38,10 @@
   <path d="M215 215 H190" class="ws"/>
   <path d="M200 215 V265" class="wg"/>
   <rect x="193" y="240" width="14" height="40" rx="3" class="res"/>
-  <text x="212" y="266" class="rt">10k from P34 to GND</text>
+  <text x="212" y="266" class="rt">10k from D34 to GND</text>
 
   <!-- ===== Node 2: LDR ===== -->
-  <text x="520" y="30" class="title">Node 2 · esp32-hw-02 · NodeMCU-32S + LDR</text>
+  <text x="520" y="30" class="title">Node 1 · esp32-hw-01 · NodeMCU-32S + LDR</text>
   <rect x="520" y="50" width="170" height="250" rx="8" class="board"/>
   <text x="535" y="75" class="bt">NodeMCU-32S</text>
   <text x="535" y="120" class="pin">3V3</text>
@@ -57,12 +57,12 @@
   <text x="790" y="250" class="sp">more light = higher value</text>
 
   <!-- ===== Node 3: DHT11 ===== -->
-  <text x="20" y="370" class="title">Node 3 · esp32-hw-03 · ESP32 DevKit V1 + DHT11</text>
+  <text x="20" y="370" class="title">Node 2 · esp32-hw-02 · NodeMCU-32S + DHT11</text>
   <rect x="20" y="390" width="170" height="250" rx="8" class="board"/>
-  <text x="35" y="415" class="bt">ESP32 DevKit V1</text>
+  <text x="35" y="415" class="bt">NodeMCU-32S</text>
   <text x="35" y="460" class="pin">3V3</text>
   <text x="35" y="510" class="pin">GND</text>
-  <text x="35" y="560" class="pin">D4 (GPIO4)</text>
+  <text x="35" y="560" class="pin">P4 (GPIO4)</text>
   <rect x="330" y="430" width="140" height="170" rx="8" class="sens"/>
   <text x="345" y="455" class="st">DHT11 (4 pins)</text>
   <text x="345" y="485" class="sp">1 VCC</text>

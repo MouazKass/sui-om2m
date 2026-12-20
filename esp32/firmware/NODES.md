@@ -9,19 +9,22 @@ OTA.
 
 | Node | Board | DEVICE_ID | Sensor | Pin | Fields sent |
 |---|---|---|---|---|---|
-| 1 | NodeMCU-32S (existing) | `esp32-hw-01` (registered, proposal 17) | MQ-7 gas module | GPIO34 (`P34`) | `gas_raw` (0..4095), `gas_mv` (AO mV), `gas_warmup` |
-| 2 | NodeMCU-32S (existing) | `esp32-hw-02` (registered, proposal 18) | LDR photocell | GPIO35 (`P35`) | `light_raw` (0..4095), `light_pct` (0..100) |
-| 3 | ESP32 DevKit V1 (new #1) | `esp32-hw-03` (to register) | DHT11, bare 4-pin | GPIO4 (`D4`) | `temperature`, `humidity` |
+| 1 | NodeMCU-32S | `esp32-hw-01` (registered, proposal 17) | LDR photocell | GPIO35 (`P35`) | `light_raw` (0..4095), `light_pct` (0..100) |
+| 2 | NodeMCU-32S | `esp32-hw-02` (registered, proposal 18) | DHT11, bare 4-pin | GPIO4 (`P4`) | `temperature`, `humidity` |
+| 3 | ESP32 DevKit V1 (new #1) | `esp32-hw-03` (to register) | MQ-7 gas module | GPIO34 (`D34`) | `gas_raw` (0..4095), `gas_mv` (AO mV), `gas_warmup` |
 | 4 | ESP32 DevKit V1 (new #2) | `esp32-hw-04` (to register) | PIR motion (HC-SR501) | GPIO27 (`D27`) | `motion` (0/1), `motion_events`, `pir_warmup` |
 
 The third new board is a spare: it can replace any node (flash it with that
 node's number; a replacement for hw-01 or hw-02 needs a new registration,
 because the key lives on the board).
 
-These are the pins all four sensors were tested on together (breadboard test,
-2026-12-18). The analog sensors are on ADC1 pins (GPIO32-39), because ADC2
-cannot be read while Wi-Fi is on. GPIO4 and GPIO27 have no boot role, so a
-sensor on them never stops a board from starting.
+The analog sensors are on ADC1 pins (GPIO32-39), because ADC2 cannot be read
+while Wi-Fi is on. GPIO4 and GPIO27 have no boot role, so a sensor on them never
+stops a board from starting. Each node is powered by its own USB supply only.
+
+The MQ-7 sits on a DevKit V1 board: its heater draws about 150 mA from the
+board's 5V continuously, which the DevKit V1's 5V path supplies alongside Wi-Fi
+transmit peaks.
 
 ![Wiring of the four nodes](nodes_wiring.svg)
 
@@ -31,48 +34,51 @@ Wire with the USB **unplugged**. Use a female jumper on each board pin, one
 wire per pin; on a breadboard, every connection in its own 5-hole row and the
 board straddling the centre gap.
 
-**Node 1, NodeMCU-32S + MQ-7 gas module**
-
-| MQ-7 pin | Goes to |
-|---|---|
-| VCC | NodeMCU **5V** |
-| GND | NodeMCU **GND** |
-| AO | a breadboard row A |
-| DO | nothing |
-
-| Part | From | To |
-|---|---|---|
-| 10k resistor | row A | NodeMCU **P34** |
-| 10k resistor | NodeMCU **P34** | NodeMCU **GND** |
-
-The two 10k resistors halve the module's 0-5 V output to 0-2.5 V, which the
-ESP32 pin can take. Never wire AO straight to the pin.
-
-**Node 2, NodeMCU-32S + LDR**
+**Node 1, NodeMCU-32S (hw-01) + LDR**
 
 | Part | From | To |
 |---|---|---|
 | LDR (either way round) | NodeMCU **3V3** | NodeMCU **P35** |
 | 10k resistor | NodeMCU **P35** | NodeMCU **GND** |
 
-More light gives a higher reading. Use 3V3 here, never 5V.
+More light gives a higher reading. Use 3V3 here, never 5V. P35 is the 6th pin
+from the 3V3 end (3V3, EN, SVP, SVN, P34, P35).
 
-**Node 3, ESP32 DevKit V1 + DHT11 (bare, 4 pins)**
+**Node 2, NodeMCU-32S (hw-02) + DHT11 (bare, 4 pins)**
 
 Pins counted from the left with the grille facing you: 1 VCC, 2 DATA, 3 not
 connected, 4 GND.
 
 | DHT11 pin | Goes to |
 |---|---|
-| 1 VCC | DevKit **3V3** |
-| 2 DATA | DevKit **D4** |
+| 1 VCC | NodeMCU **3V3** |
+| 2 DATA | NodeMCU **P4** |
 | 3 | nothing |
-| 4 GND | DevKit **GND** |
+| 4 GND | NodeMCU **GND** |
 | 10k resistor | between DHT11 **DATA** and **3V3** (pull-up) |
 
 A DHT11 on a small 3-pin board already has the pull-up: then skip the resistor.
 
-**Node 4, ESP32 DevKit V1 + PIR (HC-SR501)**
+**Node 3, ESP32 DevKit V1 (hw-03) + MQ-7 gas module**
+
+| MQ-7 pin | Goes to |
+|---|---|
+| VCC | DevKit **VIN** (5 V from USB) |
+| GND | DevKit **GND** |
+| AO | a breadboard row A |
+| DO | nothing |
+
+| Part | From | To |
+|---|---|---|
+| 10k resistor | row A | DevKit **D34** |
+| 10k resistor | DevKit **D34** | DevKit **GND** |
+
+The two 10k resistors halve the module's 0-5 V output to 0-2.5 V, which the
+ESP32 pin can take. Never wire AO straight to the pin. D34 is the 4th pin from
+the EN end (EN, VP, VN, D34). A steady `gas_raw` of 0 means AO is not reaching
+D34. Unplug the MQ-7's VCC while flashing the board.
+
+**Node 4, ESP32 DevKit V1 (hw-04) + PIR (HC-SR501)**
 
 | PIR pin | Goes to |
 |---|---|

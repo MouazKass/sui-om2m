@@ -77,7 +77,7 @@
 #ifndef DEVICE_ID
 #define DEVICE_ID        "esp32-dht-01"
 #endif
-#define FW_VERSION       "2.5.0"   // 2.3: durable flash buffer; 2.4: signed OTA; 2.4.1: buffer on raw flash slots (no LittleFS), SIMULATE_SENSORS option; 2.5: real sensors per node (nodes.h: MQ-7, LDR, DHT11, PIR)
+#define FW_VERSION       "2.5.1"   // 2.3: durable flash buffer; 2.4: signed OTA; 2.4.1: buffer on raw flash slots (no LittleFS), SIMULATE_SENSORS option; 2.5: real sensors per node (nodes.h: MQ-7, LDR, DHT11, PIR); 2.5.1: values in the serial log
 
 // ---- Signed acknowledgements (v2.2) -------------------------------------------
 // A reading leaves the resend buffer only on an ack signed by one of the

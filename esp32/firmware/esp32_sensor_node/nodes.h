@@ -15,9 +15,9 @@
 //
 //  | # | Board                    | DEVICE_ID   | Sensor        | Pin    | Wiring                              |
 //  |---|--------------------------|-------------|---------------|--------|-------------------------------------|
-//  | 1 | NodeMCU-32S (hw-01)      | esp32-hw-01 | MQ-7 gas (CO) | GPIO34 | AO -> 10k -> GPIO34 -> 10k -> GND    |
-//  | 2 | NodeMCU-32S (hw-02)      | esp32-hw-02 | LDR photocell | GPIO35 | 3V3 -> LDR -> GPIO35 -> 10k -> GND   |
-//  | 3 | ESP32 DevKit V1 (new #1) | esp32-hw-03 | DHT11 (bare)  | GPIO4  | DATA -> GPIO4, 10k DATA -> 3V3       |
+//  | 1 | NodeMCU-32S (hw-01)      | esp32-hw-01 | LDR photocell | GPIO35 | 3V3 -> LDR -> GPIO35 -> 10k -> GND   |
+//  | 2 | NodeMCU-32S (hw-02)      | esp32-hw-02 | DHT11 (bare)  | GPIO4  | DATA -> GPIO4, 10k DATA -> 3V3       |
+//  | 3 | ESP32 DevKit V1 (new #1) | esp32-hw-03 | MQ-7 gas (CO) | GPIO34 | AO -> 10k -> GPIO34 -> 10k -> GND, VCC -> VIN |
 //  | 4 | ESP32 DevKit V1 (new #2) | esp32-hw-04 | PIR motion    | GPIO27 | OUT -> GPIO27, VCC -> VIN (5V)       |
 //
 //  The pins are the ones all four sensors were tested on together (2026-12-18
@@ -25,6 +25,9 @@
 //  cannot be read while Wi-Fi is on. GPIO34/35 are input-only, which is all a
 //  sensor needs. GPIO4 and GPIO27 are ordinary I/O pins with no boot-strapping
 //  role, so a sensor on them never stops the board from starting.
+//
+//  The MQ-7 (heater ~150 mA from the board's 5V) sits on a DevKit V1 board, whose
+//  5V path supplies it alongside Wi-Fi transmit peaks.
 //
 //  All four build as "ESP32 Dev Module": one partition table, so the flash
 //  buffer and signed OTA work the same on every node. Every board's on-board
@@ -34,21 +37,9 @@
 
 #define NODE_PROFILE_NONE 0
 
-#if defined(NODE_PROFILE) && NODE_PROFILE == 1          // ---- hw-01: MQ-7 gas
+#if defined(NODE_PROFILE) && NODE_PROFILE == 1          // ---- hw-01: light
 #ifndef DEVICE_ID
 #define DEVICE_ID    "esp32-hw-01"
-#endif
-#define ENABLE_DHT   0
-#define ENABLE_LDR   0
-#define ENABLE_MQ7   1
-#define ENABLE_PIR   0
-#ifndef MQ7_PIN
-#define MQ7_PIN      34
-#endif
-
-#elif defined(NODE_PROFILE) && NODE_PROFILE == 2        // ---- hw-02: light
-#ifndef DEVICE_ID
-#define DEVICE_ID    "esp32-hw-02"
 #endif
 #define ENABLE_DHT   0
 #define ENABLE_LDR   1
@@ -58,9 +49,9 @@
 #define LDR_PIN      35
 #endif
 
-#elif defined(NODE_PROFILE) && NODE_PROFILE == 3        // ---- hw-03: DHT11
+#elif defined(NODE_PROFILE) && NODE_PROFILE == 2        // ---- hw-02: DHT11
 #ifndef DEVICE_ID
-#define DEVICE_ID    "esp32-hw-03"
+#define DEVICE_ID    "esp32-hw-02"
 #endif
 #define ENABLE_DHT   1
 #define ENABLE_LDR   0
@@ -70,6 +61,17 @@
 #define DHT_PIN      4
 #endif
 
+#elif defined(NODE_PROFILE) && NODE_PROFILE == 3        // ---- hw-03: MQ-7 gas
+#ifndef DEVICE_ID
+#define DEVICE_ID    "esp32-hw-03"
+#endif
+#define ENABLE_DHT   0
+#define ENABLE_LDR   0
+#define ENABLE_MQ7   1
+#define ENABLE_PIR   0
+#ifndef MQ7_PIN
+#define MQ7_PIN      34
+#endif
 #elif defined(NODE_PROFILE) && NODE_PROFILE == 4        // ---- hw-04: PIR motion
 #ifndef DEVICE_ID
 #define DEVICE_ID    "esp32-hw-04"

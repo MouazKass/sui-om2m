@@ -7,9 +7,9 @@ flash_node.ps1 - build and flash one testbed sensor node (fw 2.5), safely.
   .\flash_node.ps1 -Node 2 -MonitorOnly      # just show the board's log lines
 
 Nodes (esp32_sensor_node/nodes.h, wiring in NODES.md):
-  1 = esp32-hw-01  NodeMCU-32S      MQ-7 gas  on GPIO34
-  2 = esp32-hw-02  NodeMCU-32S      light     on GPIO35
-  3 = esp32-hw-03  ESP32 DevKit V1  DHT11     on GPIO4
+  1 = esp32-hw-01  NodeMCU-32S      light     on GPIO35
+  2 = esp32-hw-02  NodeMCU-32S      DHT11     on GPIO4
+  3 = esp32-hw-03  ESP32 DevKit V1  MQ-7 gas  on GPIO34
   4 = esp32-hw-04  ESP32 DevKit V1  motion    on GPIO27
 
 Safety:
@@ -31,9 +31,13 @@ param(
   [switch]$CheckOnly,
   [switch]$MonitorOnly,
   [switch]$Yes,
-  [int]$MonitorSeconds = 40
+  [int]$MonitorSeconds = 40,
+  [int]$Baud = 460800          # use 115200 for a board whose USB link drops (hw-02)
 )
-$ErrorActionPreference = "Stop"
+# "Continue": esptool and arduino-cli write progress to stderr, which Windows
+# PowerShell 5.1 would otherwise turn into a terminating error. Failures are
+# caught explicitly below (exit codes and output checks), and `throw` still stops.
+$ErrorActionPreference = "Continue"
 
 $Ids = @{ 1 = "esp32-hw-01"; 2 = "esp32-hw-02"; 3 = "esp32-hw-03"; 4 = "esp32-hw-04" }
 # MAC of every board that already has an identity. Add a new board's MAC here
@@ -41,6 +45,8 @@ $Ids = @{ 1 = "esp32-hw-01"; 2 = "esp32-hw-02"; 3 = "esp32-hw-03"; 4 = "esp32-hw
 $KnownMacs = @{
   "20:50:0d:1b:95:6c" = 1   # esp32-hw-01, registered (council proposal 17)
   "30:76:f5:30:1b:04" = 2   # esp32-hw-02, registered (council proposal 18)
+  "70:4b:ca:17:27:84" = 3   # esp32-hw-03, first flashed 2026-12-19, not yet registered
+  "70:4b:ca:17:25:8c" = 4   # esp32-hw-04, first flashed 2026-12-20, not yet registered
 }
 
 $Here   = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -103,7 +109,7 @@ $mac = $m.Groups[1].Value
 Write-Host "   chip MAC $mac"
 if ($KnownMacs.ContainsKey($mac)) {
   $owner = $KnownMacs[$mac]
-  Write-Host "   this board is $($Ids[$owner]) (registered)"
+  Write-Host "   this board is $($Ids[$owner]) (known board; its key stays)"
   if ($owner -ne $Node) { throw "REFUSED: this is $($Ids[$owner]); flashing it as node $Node would give it the wrong identity. Nothing written." }
 } else {
   if ($Node -le 2) { throw "REFUSED: node $Node is a registered board ($($Ids[$Node])) but this MAC is unknown: wrong board plugged in? Nothing written." }
@@ -129,7 +135,7 @@ if (-not $Yes) {
   if ($ans -notmatch '^[yY]') { Write-Host "not flashed"; exit 1 }
 }
 Write-Host "== flashing (bootloader, partitions, boot selector, app; NVS and flash buffer untouched)"
-& $Esptool --port $Port --baud 460800 --before default-reset --after hard-reset write-flash `
+& $Esptool --port $Port --baud $Baud --before default-reset --after hard-reset write-flash `
     0x1000  (Join-Path $Out "esp32_sensor_node.ino.bootloader.bin") `
     0x8000  (Join-Path $Out "esp32_sensor_node.ino.partitions.bin") `
     0xe000  $BootApp `

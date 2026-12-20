@@ -157,6 +157,11 @@ static void blink(int times, int ms) {
 static void connectWifi() {
   Serial.printf("[wifi] connecting to %s", WIFI_SSID);
   WiFi.mode(WIFI_STA);
+#ifdef WIFI_TX_POWER
+  // Optional (WIFI_TX_POWER in config_local.h/nodes.h): lower transmit power =
+  // lower current peaks, for a board whose 5V also feeds a power-hungry sensor.
+  WiFi.setTxPower(WIFI_TX_POWER);
+#endif
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 20000UL) {
@@ -316,6 +321,8 @@ static bool probeHome() {
 }
 
 // ---- readings -----------------------------------------------------------------
+static char lastFields[160];          // measured fields of the last reading (serial log only)
+
 // Builds one telemetry JSON object. Returns false if no sensor produced a value.
 static bool buildReading(char* out, size_t cap, uint32_t seq) {
   const char* via = (sel.current >= 0) ? sel.b[sel.current].label : "";
@@ -325,6 +332,7 @@ static bool buildReading(char* out, size_t cap, uint32_t seq) {
                    DEVICE_ID, devkey::pkHex, (unsigned long)epoch, bootId, (unsigned long)seq,
                    (unsigned long)unixTime(), (unsigned long)millis(), (int)WiFi.RSSI(), via);
   bool any = false;
+  const int fieldsStart = n;           // the measured fields start here (serial log only)
 
 #if SIMULATE_SENSORS
   // No sensor attached: plausible indoor values (a daily cycle plus a small
@@ -413,6 +421,8 @@ static bool buildReading(char* out, size_t cap, uint32_t seq) {
 #endif
 #endif  // SIMULATE_SENSORS
 
+  // Serial log: just the measured fields, e.g. "light_raw":2048,"light_pct":50
+  snprintf(lastFields, sizeof(lastFields), "%s", out + fieldsStart + (n > fieldsStart ? 1 : 0));
   snprintf(out + n, cap - n, "}");
   // Unsigned readings are rejected by every bridge, so do not keep one.
   return any && devkey::signJson(out, cap);
@@ -427,8 +437,8 @@ static void takeReading() {
   uint32_t seq = seqNo++;
 #if FLASH_BUFFER
   fb::append(epoch, seq, s.payload);   // durable first; sent in order by fb::service()
-  Serial.printf("[buf] seq=%lu stored in flash (%lu unacked)\n", (unsigned long)seq,
-                (unsigned long)fb::unacked());
+  Serial.printf("[buf] seq=%lu stored in flash (%lu unacked) %s\n", (unsigned long)seq,
+                (unsigned long)fb::unacked(), lastFields);
   return;
 #endif
   if (mqtt.connected()) {
